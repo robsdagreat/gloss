@@ -1,12 +1,11 @@
 {
-  "name": "gloss",
-  "version": "0.0.0",
-  "private": true,
+  "name": "glossly",
+  "version": "0.1.0",
   "description": "Turn GitHub issues and pull requests into a progress sheet non-technical people can read.",
   "license": "MIT",
   "type": "module",
   "engines": {
-    "node": ">=22.2"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "vite",
@@ -15,27 +14,50 @@
     "build:ui": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "release:check": "npm run typecheck && npm test && npm run build && npm audit --omit=dev",
+    "release:pack": "npm run release:check && npm pack"
   },
   "dependencies": {
     "@clack/prompts": "1.9.0",
     "@fontsource/inter": "5.3.2",
     "@fontsource/jetbrains-mono": "5.3.1",
     "commander": "15.1.0",
-    "graphql": "17.1.0",
-    "preact": "11.3.0"
+    "graphql": "17.1.0"
   },
   "devDependencies": {
-    "@preact/preset-vite": "2.10.6",
     "@types/node": "26.6.12",
+    "preact": "11.3.0",
     "typescript": "7.1.2",
     "vite": "8.4.5",
     "vitest": "5.1.2"
   },
   "bin": {
+    "glossly": "dist/cli/cli.js",
     "gloss": "dist/cli/cli.js"
   },
   "files": [
-    "dist"
-  ]
+    "dist",
+    "SECURITY.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/robsdagreat/gloss.git"
+  },
+  "homepage": "https://github.com/robsdagreat/gloss#readme",
+  "bugs": {
+    "url": "https://github.com/robsdagreat/gloss/issues"
+  },
+  "keywords": [
+    "github",
+    "issues",
+    "progress",
+    "report",
+    "stakeholders",
+    "cli",
+    "local-first"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }

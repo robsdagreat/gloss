@@ -28,7 +28,15 @@ export type StudioDeps = {
   now?: () => Date;
 };
 
-export type Studio = { server: Server; port: number; token: string; url: string; close: () => Promise<void> };
+export type Studio = {
+  server: Server;
+  port: number;
+  /** One-time link for the terminal. Using it sets the session cookie. */
+  url: string;
+  /** Issues another one-time link (the first is spent once opened). */
+  newLink: () => string;
+  close: () => Promise<void>;
+};
 
 /** One in-process lock for every read-modify-write of the store. */
 function createLock() {
@@ -129,10 +137,27 @@ const SIGN_IN_PAGE = `<!doctype html><meta charset="utf-8"><title>Gloss Studio</
 <p>This Studio session needs the link printed in your terminal. Run <code>gloss studio</code> and open the link it shows.</p>`;
 
 export async function startStudio(deps: StudioDeps): Promise<Studio> {
-  const token = newSessionToken();
+  // The cookie secret never appears in a URL. Links carry separate one-time
+  // tokens: a link left in browser history or seen in a process list is spent.
+  const cookieSecret = newSessionToken();
+  const linkTokens = new Set<string>();
+  const issueLink = () => {
+    const t = newSessionToken();
+    linkTokens.add(t);
+    return `http://${LOOPBACK}:${ctx.port}/?token=${t}`;
+  };
+  const spendLink = (candidate: string): boolean => {
+    for (const t of linkTokens) {
+      if (tokensEqual(candidate, t)) {
+        linkTokens.delete(t);
+        return true;
+      }
+    }
+    return false;
+  };
   const lock = createLock();
   const now = deps.now ?? (() => new Date());
-  let ctx: GuardContext = { port: 0, token };
+  let ctx: GuardContext = { port: 0, token: cookieSecret };
   let syncing = false;
 
   const snapshot = () => lock(async () => toSnapshot(await deps.files.readStore(deps.config.repo.id), deps.config, now()));
@@ -175,10 +200,10 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
     const transport = checkTransport(method, req.headers, ctx, url.pathname);
     if (!transport.ok) return send(res, transport.status, transport.reason, 'text/plain; charset=utf-8');
 
-    // Bootstrap: the terminal link carries the token once; swap it for a cookie (S2).
+    // Bootstrap: a one-time link token is swapped for the session cookie (S2).
     if (url.pathname === '/' && url.searchParams.has('token')) {
-      if (method !== 'GET' || !tokensEqual(url.searchParams.get('token') ?? '', token)) {
-        return send(res, 403, 'This link is not valid for this Studio session.', 'text/plain; charset=utf-8');
+      if (method !== 'GET' || !spendLink(url.searchParams.get('token') ?? '')) {
+        return send(res, 403, 'This link is not valid or was already used. Run gloss studio again for a new link.', 'text/plain; charset=utf-8');
       }
       // Not a 302: after a cross-site navigation the redirect stays cross-site and
       // the SameSite=Strict cookie would not be sent. A same-origin refresh is.
@@ -254,13 +279,13 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
     server.listen(0, LOOPBACK, () => resolve());
   });
   const port = (server.address() as AddressInfo).port;
-  ctx = { port, token };
+  ctx = { port, token: cookieSecret };
 
   return {
     server,
     port,
-    token,
-    url: `http://${LOOPBACK}:${port}/?token=${token}`,
+    url: issueLink(),
+    newLink: issueLink,
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }),
   };
 }

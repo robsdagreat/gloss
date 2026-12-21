@@ -47,6 +47,8 @@ let studio: Studio;
 let host: string;
 let origin: string;
 let cookie: string;
+let secret: string;
+const linkToken = (url: string) => new URL(url).searchParams.get('token')!;
 const ok = () => ({ host, cookie });
 const post = () => ({ host, cookie, origin, 'x-gloss': '1', 'content-type': 'application/json' });
 
@@ -65,7 +67,9 @@ beforeAll(async () => {
   });
   host = `127.0.0.1:${studio.port}`;
   origin = `http://${host}`;
-  cookie = `${cookieName(studio.port)}=${studio.token}`;
+  const boot = await call(studio.port, { path: `/?token=${linkToken(studio.url)}`, headers: { host } });
+  cookie = String(boot.headers['set-cookie']).split(';')[0]!;
+  secret = cookie.slice(cookie.indexOf('=') + 1);
 });
 afterAll(() => studio.close());
 
@@ -80,14 +84,27 @@ describe('S1: loopback only, random port', () => {
 
 describe('S2: per-session token in an HttpOnly, SameSite=Strict cookie', () => {
   it('swaps a valid link token for a cookie and strips it from the URL', async () => {
-    const res = await call(studio.port, { path: `/?token=${studio.token}`, headers: { host } });
+    const link = linkToken(studio.newLink());
+    const res = await call(studio.port, { path: `/?token=${link}`, headers: { host } });
     expect(res.status).toBe(200);
     expect(res.body).toContain('http-equiv="refresh" content="0;url=/"');
-    expect(res.body).not.toContain(studio.token);
+    expect(res.body).not.toContain(link);
     const set = String(res.headers['set-cookie']);
-    expect(set).toContain(`${cookieName(studio.port)}=${studio.token}`);
+    expect(set).toContain(`${cookieName(studio.port)}=${secret}`);
+    expect(secret).not.toBe(link); // the cookie secret never travels in a URL
     expect(set).toMatch(/HttpOnly/);
     expect(set).toMatch(/SameSite=Strict/);
+  });
+  it('spends a link on first use', async () => {
+    const link = linkToken(studio.newLink());
+    expect((await call(studio.port, { path: `/?token=${link}`, headers: { host } })).status).toBe(200);
+    const again = await call(studio.port, { path: `/?token=${link}`, headers: { host } });
+    expect(again.status).toBe(403);
+    expect(again.headers['set-cookie']).toBeUndefined();
+    expect((await call(studio.port, { path: '/api/snapshot', headers: ok() })).status).toBe(200); // session unaffected
+  });
+  it('never accepts the cookie secret as a link', async () => {
+    expect((await call(studio.port, { path: `/?token=${secret}`, headers: { host } })).status).toBe(403);
   });
   it('gives no cookie for a wrong link token', async () => {
     const res = await call(studio.port, { path: '/?token=wrong', headers: { host } });
@@ -102,7 +119,7 @@ describe('S2: per-session token in an HttpOnly, SameSite=Strict cookie', () => {
     }
   });
   it('rejects a wrong cookie, or one for another port', async () => {
-    for (const c of [`${cookieName(studio.port)}=nope`, `${cookieName(studio.port + 1)}=${studio.token}`]) {
+    for (const c of [`${cookieName(studio.port)}=nope`, `${cookieName(studio.port + 1)}=${secret}`]) {
       expect((await call(studio.port, { path: '/api/snapshot', headers: { host, cookie: c } })).status).toBe(401);
     }
   });
@@ -134,7 +151,7 @@ describe('S3: Host and Origin checked on every request', () => {
   });
   it('lets the terminal link open from another page, but nothing else cross-site', async () => {
     const nav = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
-    const boot = await call(studio.port, { path: `/?token=${studio.token}`, headers: { host, ...nav } });
+    const boot = await call(studio.port, { path: `/?token=${linkToken(studio.newLink())}`, headers: { host, ...nav } });
     expect(boot.status).toBe(200);
     expect(String(boot.headers['set-cookie'])).toContain(cookieName(studio.port));
     // A cross-site navigation without the token still gets nothing (Strict cookie is not sent).

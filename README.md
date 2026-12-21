@@ -1,9 +1,10 @@
-# gloss
+# glossly
 
 Local-first CLI with a browser UI that turns one developer's GitHub issues and pull
 requests into a progress sheet non-technical people can read.
 
-Status: milestone 4 (exports). Next: hardening and release (milestone 5).
+Status: milestone 5 (hardening and release). npm package: `glossly` (not yet published).
+The command is `gloss` (or `glossly`); with npm: `npx glossly init`.
 
 ## Use
 
@@ -16,7 +17,7 @@ node dist/cli/cli.js export --format xlsx|csv|html [--out file]
 ```
 
 `gloss studio` serves the UI on `127.0.0.1` at a random port and prints a one-time
-link. Edit the summary and reporter columns inline, set a manual status (it clears
+link (it works once; run `gloss studio` again for a new one). Edit the summary and reporter columns inline, set a manual status (it clears
 when GitHub's state changes), toggle the stakeholder preview, and sync with a live
 log. Without a GitHub login it opens on the last sync. `--no-open` prints the link only.
 
@@ -51,12 +52,16 @@ overrides the location.
 - For a hard read-only guarantee, set `GLOSS_GITHUB_TOKEN` to a fine-grained token with
   Issues, Pull requests and Metadata read, plus Projects read.
 
+See [SECURITY.md](SECURITY.md) for the threat model and the S1–S14 checklist.
+
 ## Develop
 
 ```sh
 npm run dev        # Studio UI with hot reload on 127.0.0.1
 npm test           # vitest: read-only guard, status rules, sync merge, store
 npm run typecheck
+npm run release:check   # typecheck, tests, build, npm audit
+npm run release:pack    # the above, then npm pack
 ```
 
 `.npmrc` pins exact versions and disables install scripts. The UI bundles its fonts

@@ -4,7 +4,7 @@ import type { ApiItem, ApiSnapshot, HumanPatch, OverridePatch, SyncEvent } from 
 
 export const DEV = import.meta.env.DEV; // `npm run dev`: fixture data, no server
 
-async function post<T>(path: string, body: unknown): Promise<T> {
+async function post<T>(path: `/api/${string}`, body: unknown): Promise<T> {
   const res = await fetch(path, {
     method: 'POST',
     credentials: 'same-origin',

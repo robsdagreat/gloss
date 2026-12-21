@@ -6,11 +6,15 @@ import { syncCommand } from './commands/sync.js';
 import { studioCommand } from './commands/studio.js';
 import { exportCommand } from './commands/export.js';
 import { explain } from './commands/common.js';
+import { createRequire } from 'node:module';
+
+// dist/cli/cli.js → ../../package.json, in the repo and in an installed package.
+const { version } = createRequire(import.meta.url)('../../package.json') as { version: string };
 
 const program = new Command()
   .name('gloss')
   .description('Turn GitHub issues and pull requests into a progress sheet non-technical people can read.')
-  .version('0.0.0');
+  .version(version);
 
 program
   .command('init')
