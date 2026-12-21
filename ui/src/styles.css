@@ -296,3 +296,6 @@ tr:hover .override-set, .override-set:focus-visible { opacity: 1; }
 .override-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .btn-small { padding: 4px 10px; font-size: 12px; }
 @media (hover: none) { .override-set { opacity: 1; } }
+a.export-row { color: inherit; text-decoration: none; }
+.toolbar-left[hidden] { display: none; }
+.legend { margin-left: auto; }

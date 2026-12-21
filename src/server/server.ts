@@ -12,6 +12,7 @@ import {
   SECURITY_HEADERS, sessionCookie, tokensEqual, type GuardContext,
 } from './guard.js';
 import type { StaticFile } from './static.js';
+import { buildExport, type ExportKind } from '../export/index.js';
 
 const MAX_BODY = 64 * 1024;
 const LIMITS = { summary: 500, reporter: 120, notes: 2000, overrideNote: 200 };
@@ -170,10 +171,9 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const method = req.method ?? 'GET';
-    const transport = checkTransport(method, req.headers, ctx);
-    if (!transport.ok) return send(res, transport.status, transport.reason, 'text/plain; charset=utf-8');
-
     const url = new URL(req.url ?? '/', `http://${LOOPBACK}:${ctx.port}`);
+    const transport = checkTransport(method, req.headers, ctx, url.pathname);
+    if (!transport.ok) return send(res, transport.status, transport.reason, 'text/plain; charset=utf-8');
 
     // Bootstrap: the terminal link carries the token once; swap it for a cookie (S2).
     if (url.pathname === '/' && url.searchParams.has('token')) {
@@ -204,6 +204,18 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
     if (path === '/api/snapshot') {
       if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
       return json(res, 200, await snapshot());
+    }
+
+    // Downloads only read: GET, cookie required (checked above), always an attachment.
+    const exp = /^\/api\/export\/(xlsx|csv|html)$/.exec(path);
+    if (exp) {
+      if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
+      const out = buildExport(await snapshot(), exp[1] as ExportKind);
+      return send(res, 200, out.body, out.type, {
+        'content-disposition': `attachment; filename="${out.filename}"`,
+        // If the report were ever rendered on Studio's origin, sandbox it away from the session.
+        ...(exp[1] === 'html' ? { 'content-security-policy': `sandbox; ${SECURITY_HEADERS['content-security-policy']}` } : {}),
+      });
     }
 
     // Everything else changes state.

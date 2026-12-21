@@ -131,7 +131,7 @@ export function App() {
         <Studio
           data={data} syncing={syncing} syncLog={syncLog} onSync={sync}
           onEdit={onEdit} onOverride={onOverride}
-          onExport={(kind) => showToast(`${kind} export arrives in milestone 4.`)}
+          onExport={(kind) => showToast(DEV ? 'Exports need the server: run gloss studio.' : `Downloading the ${kind.toUpperCase()} export…`)}
         />
       )}
       {data && route === 'report' && <Report data={data} />}

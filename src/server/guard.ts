@@ -48,13 +48,16 @@ const one = (h: string | string[] | undefined) => (Array.isArray(h) ? h[0] : h);
  *   cookie is never sent cross-site)
  * - no OPTIONS: no CORS preflight can ever succeed (S4)
  */
-export function checkTransport(method: string, headers: IncomingHttpHeaders, ctx: GuardContext): Verdict {
+export function checkTransport(method: string, headers: IncomingHttpHeaders, ctx: GuardContext, path: string): Verdict {
   const self = `${LOOPBACK}:${ctx.port}`;
   if (one(headers.host) !== self) return { ok: false, status: 421, reason: 'Unexpected Host header' };
   const origin = one(headers.origin);
   if (origin !== undefined && origin !== `http://${self}`) return { ok: false, status: 403, reason: 'Cross-origin request refused' };
   const site = one(headers['sec-fetch-site']);
-  const navigation = method === 'GET' && one(headers['sec-fetch-mode']) === 'navigate' && one(headers['sec-fetch-dest']) === 'document';
+  // Never for /api/: a page on another local port is "same-site" and would get the
+  // Strict cookie, so it could otherwise navigate to data or force downloads.
+  const navigation = method === 'GET' && !path.startsWith('/api/')
+    && one(headers['sec-fetch-mode']) === 'navigate' && one(headers['sec-fetch-dest']) === 'document';
   if (site !== undefined && site !== 'same-origin' && site !== 'none' && !navigation) {
     return { ok: false, status: 403, reason: 'Cross-site request refused' };
   }

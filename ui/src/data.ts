@@ -4,7 +4,10 @@ import type { ApiItem, ApiSnapshot, Status } from '../../src/api-types';
 
 export type { ApiItem, ApiSnapshot, Status };
 
-export const STATUS_ORDER: Status[] = ['done', 'in_progress', 'delayed', 'pending', 'wont_do'];
+export {
+  STATUS_ORDER, effectiveStatus, displayReporter, displaySummary, countByStatus, shortDate, mediumDate, longDate,
+  EXPORT_COLUMNS, cellText, exportItems, reportGroups, reportMeta, reportTiles, reportTitle,
+} from '../../src/report-model';
 
 export const STATUS_HINT: Record<Status, string> = {
   done: 'Merged and closed',
@@ -13,29 +16,6 @@ export const STATUS_HINT: Record<Status, string> = {
   pending: 'Not started',
   wont_do: 'Closed as not planned',
 };
-
-export const effectiveStatus = (item: ApiItem): Status => item.override?.status ?? item.derived;
-export const displayReporter = (item: ApiItem) => item.reporter || item.reporterFromGitHub || '';
-export const displaySummary = (item: ApiItem) => item.summary || item.title;
-
-export function countByStatus(items: ApiItem[]): Record<Status, number> {
-  const counts: Record<Status, number> = { done: 0, in_progress: 0, delayed: 0, pending: 0, wont_do: 0 };
-  for (const item of items) counts[effectiveStatus(item)]++;
-  return counts;
-}
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-
-export function shortDate(iso: string): string {
-  const [, m, d] = iso.slice(0, 10).split('-').map(Number);
-  return `${MONTHS[(m ?? 1) - 1]} ${d}`;
-}
-
-export function longDate(iso: string): string {
-  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
-  return `${FULL[(m ?? 1) - 1]} ${d}, ${y}`;
-}
 
 export function daysBetween(fromIso: string, toIso: string): number {
   return Math.round((Date.parse(toIso.slice(0, 10)) - Date.parse(fromIso.slice(0, 10))) / 86_400_000);

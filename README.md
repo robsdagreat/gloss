@@ -3,7 +3,7 @@
 Local-first CLI with a browser UI that turns one developer's GitHub issues and pull
 requests into a progress sheet non-technical people can read.
 
-Status: milestone 3 (local server and Studio). Exports arrive in milestone 4.
+Status: milestone 4 (exports). Next: hardening and release (milestone 5).
 
 ## Use
 
@@ -12,12 +12,16 @@ npm install && npm run build
 node dist/cli/cli.js init     # run inside your project folder
 node dist/cli/cli.js sync
 node dist/cli/cli.js studio   # syncs if older than 15 min, then opens the browser
+node dist/cli/cli.js export --format xlsx|csv|html [--out file]
 ```
 
 `gloss studio` serves the UI on `127.0.0.1` at a random port and prints a one-time
 link. Edit the summary and reporter columns inline, set a manual status (it clears
 when GitHub's state changes), toggle the stakeholder preview, and sync with a live
 log. Without a GitHub login it opens on the last sync. `--no-open` prints the link only.
+
+Exports (from Studio's Share list or `gloss export`) contain exactly the stakeholder
+preview's columns: plain-language summary, reporter, status and target date.
 
 `gloss init` finds your GitHub login (`GLOSS_GITHUB_TOKEN`, else `gh auth token`),
 detects the repo from `git remote get-url origin`, asks five questions (Project,
@@ -40,6 +44,10 @@ overrides the location.
   per-session token is swapped for an `HttpOnly; SameSite=Strict` cookie; `Host` and
   `Origin` are checked on every request; no CORS headers; every state change is a
   JSON POST with an `X-Gloss` header; strict `self`-only Content-Security-Policy.
+- Exports (`src/export/`): cells starting with `= + - @`, tab or CR are escaped
+  (`'` prefix in CSV, `quotePrefix` text cells in .xlsx, which never contains a
+  formula). The HTML report escapes every value, has no script or link, and carries
+  a CSP that allows only its own hashed style block and embedded fonts.
 - For a hard read-only guarantee, set `GLOSS_GITHUB_TOKEN` to a fine-grained token with
   Issues, Pull requests and Metadata read, plus Projects read.
 

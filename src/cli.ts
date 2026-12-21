@@ -4,6 +4,7 @@ import * as p from '@clack/prompts';
 import { initCommand } from './commands/init.js';
 import { syncCommand } from './commands/sync.js';
 import { studioCommand } from './commands/studio.js';
+import { exportCommand } from './commands/export.js';
 import { explain } from './commands/common.js';
 
 const program = new Command()
@@ -35,6 +36,14 @@ program
   .option('--repo <owner/name>', 'repository (default: detected from git origin)')
   .option('--no-open', 'print the link without opening a browser')
   .action((opts) => studioCommand(opts));
+
+program
+  .command('export')
+  .description('Write a spreadsheet, CSV or one-file HTML report from the last sync')
+  .option('--repo <owner/name>', 'repository (default: detected from git origin)')
+  .option('--format <xlsx|csv|html>', 'file type', 'html')
+  .option('--out <path>', 'output file (default: <repo>-progress-<date>.<ext> here)')
+  .action((opts) => exportCommand(opts));
 
 program.parseAsync().catch((err) => {
   p.log.error(explain(err));

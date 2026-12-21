@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'preact/hooks';
 import {
-  STATUS_HINT, STATUS_ORDER, countByStatus, daysBetween, displayReporter, effectiveStatus,
+  STATUS_HINT, STATUS_ORDER, EXPORT_COLUMNS, cellText, exportItems, countByStatus, daysBetween, displayReporter, effectiveStatus,
   prLabel, shortDate, syncTime, type ApiItem, type ApiSnapshot, type Status,
 } from '../data';
 import type { HumanPatch, OverridePatch } from '../../../src/api-types';
@@ -113,7 +113,7 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onOve
       </section>
 
       <div class="section toolbar">
-        <div class="toolbar-left">
+        <div class="toolbar-left" hidden={preview}>
           <label class="sr-only" for="search">Search items</label>
           <input
             id="search" class="search" type="search" placeholder="Search items"
@@ -135,14 +135,16 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onOve
         </div>
       </div>
 
-      <ItemsTable
-        rows={rows} today={data.today} preview={preview} labels={labels} sort={sort}
-        onSort={(key) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === 'number' ? -1 : 1 }))}
-        onEdit={onEdit} onOverride={onOverride}
-      />
+      {preview ? <PreviewTable rows={exportItems(data)} labels={labels} /> : (
+        <ItemsTable
+          rows={rows} today={data.today} labels={labels} sort={sort}
+          onSort={(key) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === 'number' ? -1 : 1 }))}
+          onEdit={onEdit} onOverride={onOverride}
+        />
+      )}
 
       <div class="table-foot">
-        <span>Showing {rows.length} of {total}</span>
+        <span>{preview ? `${total} ${total === 1 ? 'row' : 'rows'} will be exported` : `Showing ${rows.length} of ${total}`}</span>
         <span>{preview ? 'Preview: exactly what the export will contain' : 'Edits to your columns are saved on this computer only'}</span>
       </div>
 
@@ -152,9 +154,9 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onOve
           <h2 class="share-title" id="share-title">Send what people<br />can actually read.</h2>
         </div>
         <ul class="share-list">
-          <ExportRow name="Spreadsheet (.xlsx)" desc="Open in Excel or Google Sheets, edit, then share." onClick={() => onExport('Spreadsheet')} />
-          <ExportRow name="CSV" desc="Plain rows for any tool. Formula characters are escaped." onClick={() => onExport('CSV')} />
-          <ExportRow name="HTML report" desc="One file that opens in any browser. No login, no install." onClick={() => onExport('HTML report')} />
+          <ExportRow kind="xlsx" name="Spreadsheet (.xlsx)" desc="Open in Excel or Google Sheets, edit, then share." onExport={onExport} />
+          <ExportRow kind="csv" name="CSV" desc="Plain rows for any tool. Formula characters are escaped." onExport={onExport} />
+          <ExportRow kind="html" name="HTML report" desc="One file that opens in any browser. No login, no install." onExport={onExport} />
         </ul>
       </section>
 
@@ -163,16 +165,19 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onOve
   );
 }
 
-function ExportRow({ name, desc, onClick }: { name: string; desc: string; onClick: () => void }) {
+type ExportRowProps = { kind: 'xlsx' | 'csv' | 'html'; name: string; desc: string; onExport: (kind: string) => void };
+
+/** A same-origin download link: the server answers with Content-Disposition: attachment. */
+function ExportRow({ kind, name, desc, onExport }: ExportRowProps) {
   return (
     <li>
-      <button type="button" class="export-row" onClick={onClick}>
+      <a class="export-row" href={`/api/export/${kind}`} download onClick={(e) => { if (import.meta.env.DEV) e.preventDefault(); onExport(kind); }}>
         <span>
           <span class="export-name">{name}</span>
           <span class="export-desc" style={{ display: 'block' }}>{desc}</span>
         </span>
         <ArrowIcon />
-      </button>
+      </a>
     </li>
   );
 }
@@ -199,15 +204,45 @@ function Th({ label, locked, cls = '', width, sortKey, sort, onSort }: ThProps) 
 }
 
 type TableProps = {
-  rows: ApiItem[]; today: string; preview: boolean; labels: Record<Status, string>;
+  rows: ApiItem[]; today: string; labels: Record<Status, string>;
   sort: { key: SortKey; dir: 1 | -1 }; onSort: (k: SortKey) => void;
   onEdit: Props['onEdit']; onOverride: Props['onOverride'];
 };
 
-function ItemsTable({ rows, today, preview, labels, sort, onSort, onEdit, onOverride }: TableProps) {
-  // Stakeholder preview hides technical columns (number, title, PR) and edit
-  // controls: what is left is what the export contains.
-  const lock = (v: boolean) => (preview ? undefined : v);
+/** Stakeholder preview: the export's own columns and cell text (src/report-model.ts). */
+function PreviewTable({ rows, labels }: { rows: ApiItem[]; labels: Record<Status, string> }) {
+  return (
+    <div class="table-wrap">
+      <table class="t t-preview">
+        <caption class="sr-only">Export preview</caption>
+        <thead>
+          <tr>
+            {EXPORT_COLUMNS.map((c, i) => (
+              <th key={c.key} scope="col" class={i === 0 ? 'first' : i === EXPORT_COLUMNS.length - 1 ? 'last' : ''}>{c.header}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((item) => (
+            <tr key={item.number}>
+              {EXPORT_COLUMNS.map((c, i) => {
+                const cls = i === 0 ? 'first' : i === EXPORT_COLUMNS.length - 1 ? 'last' : '';
+                if (c.key === 'status') {
+                  const s = effectiveStatus(item);
+                  return <td key={c.key} class={cls}><StatusBadge status={s} label={labels[s]} /></td>;
+                }
+                return <td key={c.key} class={cls}>{cellText(item, c.key, labels)}</td>;
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rows.length === 0 && <div class="empty">No items match this filter.</div>}
+    </div>
+  );
+}
+
+function ItemsTable({ rows, today, labels, sort, onSort, onEdit, onOverride }: TableProps) {
   const th = { sort, onSort };
   return (
     <div class="table-wrap">
@@ -215,13 +250,13 @@ function ItemsTable({ rows, today, preview, labels, sort, onSort, onEdit, onOver
         <caption class="sr-only">Tracked issues</caption>
         <thead>
           <tr>
-            {!preview && <Th {...th} label="#" cls="first" width="7%" locked={lock(true)} sortKey="number" />}
-            {!preview && <Th {...th} label="Title" width="20%" locked={lock(true)} />}
-            <Th {...th} label="Plain-language summary" cls={`own${preview ? ' first' : ''}`} width={preview ? '44%' : '27%'} locked={lock(false)} />
-            <Th {...th} label="Reporter" cls="own" width="11%" locked={lock(false)} />
-            <Th {...th} label="Status" width="15%" locked={lock(true)} sortKey="status" />
-            {!preview && <Th {...th} label="Pull request" width="10%" locked={lock(true)} />}
-            <Th {...th} label="Target" cls="last" width="10%" locked={lock(true)} sortKey="target" />
+            <Th {...th} label="#" cls="first" width="7%" locked sortKey="number" />
+            <Th {...th} label="Title" width="20%" locked />
+            <Th {...th} label="Plain-language summary" cls="own" width="27%" locked={false} />
+            <Th {...th} label="Reporter" cls="own" width="11%" locked={false} />
+            <Th {...th} label="Status" width="15%" locked sortKey="status" />
+            <Th {...th} label="Pull request" width="10%" locked />
+            <Th {...th} label="Target" cls="last" width="10%" locked sortKey="target" />
           </tr>
         </thead>
         <tbody>
@@ -230,32 +265,26 @@ function ItemsTable({ rows, today, preview, labels, sort, onSort, onEdit, onOver
             const late = status === 'delayed' && item.target && !item.override ? daysBetween(item.target, today) : 0;
             return (
               <tr key={item.number}>
-                {!preview && <td class="mono first">#{item.number}</td>}
-                {!preview && (
-                  <td><a class="issue-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a></td>
-                )}
-                <td class={`own${preview ? ' first' : ''}`}>
-                  {preview ? (item.summary || item.title) : (
-                    <EditableCell
-                      label={`Summary for #${item.number}`} value={item.summary} placeholder={item.title} maxLength={500}
-                      onSave={(summary) => onEdit(item.number, { summary })}
-                    />
-                  )}
+                <td class="mono first">#{item.number}</td>
+                <td><a class="issue-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a></td>
+                <td class="own">
+                  <EditableCell
+                    label={`Summary for #${item.number}`} value={item.summary} placeholder={item.title} maxLength={500}
+                    onSave={(summary) => onEdit(item.number, { summary })}
+                  />
                 </td>
                 <td class="own">
-                  {preview ? displayReporter(item) : (
-                    <EditableCell
-                      label={`Reporter for #${item.number}`} value={item.reporter}
-                      placeholder={item.reporterFromGitHub ?? 'Add'} maxLength={120}
-                      onSave={(reporter) => onEdit(item.number, { reporter })}
-                    />
-                  )}
+                  <EditableCell
+                    label={`Reporter for #${item.number}`} value={item.reporter}
+                    placeholder={item.reporterFromGitHub ?? 'Add'} maxLength={120}
+                    onSave={(reporter) => onEdit(item.number, { reporter })}
+                  />
                 </td>
                 <td>
                   <StatusBadge status={status} label={labels[status]} />
-                  {!preview && <OverrideControl item={item} labels={labels} onOverride={onOverride} />}
+                  <OverrideControl item={item} labels={labels} onOverride={onOverride} />
                 </td>
-                {!preview && <td class={`mono${item.prs.length ? '' : ' muted'}`}>{prLabel(item)}</td>}
+                <td class={`mono${item.prs.length ? '' : ' muted'}`}>{prLabel(item)}</td>
                 <td class={`last${late > 0 ? ' late' : ''}`}>
                   {item.target ? shortDate(item.target) : 'None'}
                   {late > 0 && <small>{late} {late === 1 ? 'day' : 'days'} late</small>}

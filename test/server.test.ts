@@ -209,6 +209,20 @@ describe('API', () => {
     const snap = JSON.parse(done.slice(done.indexOf('data: ') + 6)).snapshot;
     expect(snap.items.find((i: { number: number }) => i.number === 147).summary).toBe('Times are wrong.');
   });
+  it('serves exports as attachments, with the cookie only', async () => {
+    for (const kind of ['xlsx', 'csv', 'html']) {
+      const res = await call(studio.port, { path: `/api/export/${kind}`, headers: ok() });
+      expect(res.status, kind).toBe(200);
+      expect(String(res.headers['content-disposition'])).toMatch(new RegExp(`^attachment; filename="booking-app-progress-\\d{4}-\\d\\d-\\d\\d\\.${kind}"$`));
+      expect((await call(studio.port, { path: `/api/export/${kind}`, headers: { host } })).status).toBe(401);
+    }
+    const html = await call(studio.port, { path: '/api/export/html', headers: ok() });
+    expect(html.headers['content-security-policy']).toMatch(/^sandbox;/);
+    expect((await call(studio.port, { method: 'POST', path: '/api/export/csv', headers: post(), body: '{}' })).status).toBe(405);
+    // Another local port is same-site and would get the Strict cookie: API navigations are refused.
+    const nav = { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+    expect((await call(studio.port, { path: '/api/export/csv', headers: { ...ok(), ...nav } })).status).toBe(403);
+  });
   it('serves only allowlisted files', async () => {
     for (const path of ['/../package.json', '/%2e%2e/package.json', '/assets/../../package.json', '/etc/passwd']) {
       expect((await call(studio.port, { path, headers: ok() })).status, path).toBe(404);
