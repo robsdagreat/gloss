@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useMemo, useRef, useState } from 'preact/hooks';
 import {
-  STATUS_HINT, STATUS_LABEL, STATUS_ORDER,
-  daysBetween, effectiveStatus, prLabel, shortDate,
-  type Item, type Snapshot, type Status,
+  STATUS_HINT, STATUS_ORDER, countByStatus, daysBetween, displayReporter, effectiveStatus,
+  prLabel, shortDate, syncTime, type ApiItem, type ApiSnapshot, type Status,
 } from '../data';
+import type { HumanPatch, OverridePatch } from '../../../src/api-types';
 import { ArrowIcon, LockIcon, PencilIcon } from './Icons';
 import { StatusBadge } from './StatusBadge';
 
@@ -16,45 +16,60 @@ const BAR_COLOR: Record<Status, string> = {
 };
 
 type Filter = 'all' | 'delayed' | 'in_progress';
+type SortKey = 'number' | 'status' | 'target';
 
 type Props = {
-  data: Snapshot;
+  data: ApiSnapshot;
   syncing: boolean;
   syncLog: string[];
   onSync: () => void;
   onExport: (kind: string) => void;
+  onEdit: (n: number, patch: HumanPatch) => void;
+  onOverride: (n: number, patch: OverridePatch) => void;
 };
 
-export function Studio({ data, syncing, syncLog, onSync, onExport }: Props) {
+export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onOverride }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [preview, setPreview] = useState(false);
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'number', dir: -1 });
+  const labels = data.statusLabels;
 
-  const total = STATUS_ORDER.reduce((n, s) => n + data.totals[s], 0);
+  const counts = useMemo(() => countByStatus(data.items), [data.items]);
+  const total = data.items.length;
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return data.items.filter((item) => {
+    const filtered = data.items.filter((item) => {
       if (filter !== 'all' && effectiveStatus(item) !== filter) return false;
       if (!q) return true;
-      return [`#${item.number}`, item.title, item.summary, item.reporter]
-        .some((field) => field.toLowerCase().includes(q));
+      return [`#${item.number}`, item.title, item.summary, displayReporter(item)].some((f) => f.toLowerCase().includes(q));
     });
-  }, [data.items, filter, query]);
+    const rank = (s: Status) => STATUS_ORDER.indexOf(s);
+    const value = (i: ApiItem): number | string =>
+      sort.key === 'number' ? i.number : sort.key === 'status' ? rank(effectiveStatus(i)) : (i.target ?? '9999');
+    return [...filtered].sort((a, b) => {
+      const va = value(a), vb = value(b);
+      return (va < vb ? -1 : va > vb ? 1 : b.number - a.number) * sort.dir;
+    });
+  }, [data.items, filter, query, sort]);
 
   const chips: { id: Filter; label: string }[] = [
     { id: 'all', label: `All ${total}` },
-    { id: 'delayed', label: `Delayed ${data.totals.delayed}` },
-    { id: 'in_progress', label: `In progress ${data.totals.in_progress}` },
+    ...(data.delayedEnabled || counts.delayed > 0 ? [{ id: 'delayed' as const, label: `${labels.delayed} ${counts.delayed}` }] : []),
+    { id: 'in_progress', label: `${labels.in_progress} ${counts.in_progress}` },
   ];
+  const changed = syncLog.length === 0 ? null : syncLog[syncLog.length - 1];
 
   return (
     <main class="frame" id="items">
       <section class="section hero" aria-labelledby="hero-title">
         <div class="hero-text">
-          <div class="eyebrow">Progress · {data.repo} · {data.project}</div>
+          <div class="eyebrow">
+            Progress · {data.repo.owner}/{data.repo.name}{data.project ? ` · ${data.project.title}` : ''}
+          </div>
           <h1 class="display" id="hero-title">
-            {data.totals.done} of {total} requests<br />are done.
+            {counts.done} of {total} requests<br />are done.
           </h1>
           <p class="lede">
             Status is read from GitHub. You write the plain-language columns, then export what
@@ -62,14 +77,14 @@ export function Studio({ data, syncing, syncLog, onSync, onExport }: Props) {
           </p>
         </div>
         <div class="hero-side">
-          <div class="progress" role="img" aria-label={STATUS_ORDER.map((s) => `${data.totals[s]} ${STATUS_LABEL[s]}`).join(', ')}>
-            {STATUS_ORDER.map((s) => (
-              <div key={s} style={{ width: `${(data.totals[s] / total) * 100}%`, background: BAR_COLOR[s] }} />
+          <div class="progress" role="img" aria-label={STATUS_ORDER.map((s) => `${counts[s]} ${labels[s]}`).join(', ')}>
+            {total > 0 && STATUS_ORDER.map((s) => counts[s] > 0 && (
+              <div key={s} style={{ width: `${(counts[s] / total) * 100}%`, background: BAR_COLOR[s] }} />
             ))}
           </div>
           <div class="sync-row">
             <span class="mono muted" aria-live="polite">
-              {syncing ? 'Syncing with GitHub…' : `Last sync ${data.lastSync} · ${data.rowsChanged} rows changed`}
+              {syncing ? 'Syncing with GitHub…' : `Last sync ${syncTime(data.lastSync)}${changed ? ` · ${changed.replace(/^\d\d:\d\d /, '')}` : ''}`}
             </span>
             <button type="button" class="btn" onClick={onSync} disabled={syncing}>
               {syncing ? 'Syncing…' : 'Sync now'}
@@ -84,13 +99,17 @@ export function Studio({ data, syncing, syncLog, onSync, onExport }: Props) {
       </section>
 
       <section class="section tiles" aria-label="Counts by status">
-        {STATUS_ORDER.map((s) => (
-          <div class="tile" key={s}>
-            <div class="tile-num">{data.totals[s]}</div>
-            <div class="tile-label">{STATUS_LABEL[s]}</div>
-            <div class="tile-hint">{STATUS_HINT[s]}</div>
-          </div>
-        ))}
+        {STATUS_ORDER.map((s) => {
+          // Without a date field only manual overrides can be Delayed.
+          const off = s === 'delayed' && !data.delayedEnabled;
+          return (
+            <div class="tile" key={s}>
+              <div class="tile-num">{off && counts[s] === 0 ? '–' : counts[s]}</div>
+              <div class="tile-label">{labels[s]}</div>
+              <div class="tile-hint">{off ? (counts[s] ? 'Set manually; no target date field' : 'Off: no target date field') : STATUS_HINT[s]}</div>
+            </div>
+          );
+        })}
       </section>
 
       <div class="section toolbar">
@@ -101,10 +120,7 @@ export function Studio({ data, syncing, syncLog, onSync, onExport }: Props) {
             value={query} onInput={(e) => setQuery(e.currentTarget.value)}
           />
           {chips.map((c) => (
-            <button
-              key={c.id} type="button" class="chip"
-              aria-pressed={filter === c.id} onClick={() => setFilter(c.id)}
-            >
+            <button key={c.id} type="button" class="chip" aria-pressed={filter === c.id} onClick={() => setFilter(c.id)}>
               {c.label}
             </button>
           ))}
@@ -112,17 +128,18 @@ export function Studio({ data, syncing, syncLog, onSync, onExport }: Props) {
         <div class="legend">
           {!preview && <span><LockIcon />From GitHub</span>}
           {!preview && <span><PencilIcon />You edit</span>}
-          <button
-            type="button" class="switch" role="switch" aria-checked={preview}
-            onClick={() => setPreview(!preview)}
-          >
+          <button type="button" class="switch" role="switch" aria-checked={preview} onClick={() => setPreview(!preview)}>
             <span class="switch-track"><span class="switch-thumb" /></span>
             Stakeholder preview
           </button>
         </div>
       </div>
 
-      <ItemsTable rows={rows} today={data.today} preview={preview} />
+      <ItemsTable
+        rows={rows} today={data.today} preview={preview} labels={labels} sort={sort}
+        onSort={(key) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === 'number' ? -1 : 1 }))}
+        onEdit={onEdit} onOverride={onOverride}
+      />
 
       <div class="table-foot">
         <span>Showing {rows.length} of {total}</span>
@@ -160,60 +177,88 @@ function ExportRow({ name, desc, onClick }: { name: string; desc: string; onClic
   );
 }
 
-function Th({ children, locked, cls = '', width }: { children: string; locked?: boolean; cls?: string; width: string }) {
+type ThProps = {
+  label: string; locked?: boolean; cls?: string; width: string;
+  sortKey?: SortKey; sort: { key: SortKey; dir: 1 | -1 }; onSort: (k: SortKey) => void;
+};
+
+function Th({ label, locked, cls = '', width, sortKey, sort, onSort }: ThProps) {
+  const marker = locked === true ? <LockIcon size={11} /> : locked === false ? <PencilIcon size={11} /> : null;
+  const active = sortKey && sort.key === sortKey;
   return (
-    <th scope="col" class={cls} style={{ width }}>
-      <span class="th-inner">
-        {locked === true && <LockIcon size={11} />}
-        {locked === false && <PencilIcon size={11} />}
-        {children}
-      </span>
+    <th scope="col" class={cls} style={{ width }} aria-sort={active ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
+      {sortKey ? (
+        <button type="button" class="th-sort" onClick={() => onSort(sortKey)}>
+          {marker}{label}<span class="sort-arrow" aria-hidden="true">{active ? (sort.dir === 1 ? '↑' : '↓') : ''}</span>
+        </button>
+      ) : (
+        <span class="th-inner">{marker}{label}</span>
+      )}
     </th>
   );
 }
 
-function ItemsTable({ rows, today, preview }: { rows: Item[]; today: string; preview: boolean }) {
-  // In stakeholder preview, technical columns (issue number, title, PR) are hidden
-  // and lock/edit markers drop away: what is left is what the export contains.
-  const marker = (locked: boolean) => (preview ? undefined : locked);
+type TableProps = {
+  rows: ApiItem[]; today: string; preview: boolean; labels: Record<Status, string>;
+  sort: { key: SortKey; dir: 1 | -1 }; onSort: (k: SortKey) => void;
+  onEdit: Props['onEdit']; onOverride: Props['onOverride'];
+};
+
+function ItemsTable({ rows, today, preview, labels, sort, onSort, onEdit, onOverride }: TableProps) {
+  // Stakeholder preview hides technical columns (number, title, PR) and edit
+  // controls: what is left is what the export contains.
+  const lock = (v: boolean) => (preview ? undefined : v);
+  const th = { sort, onSort };
   return (
     <div class="table-wrap">
       <table class="t">
         <caption class="sr-only">Tracked issues</caption>
         <thead>
           <tr>
-            {!preview && <Th cls="first" width="7%" locked={marker(true)}>#</Th>}
-            {!preview && <Th width="20%" locked={marker(true)}>Title</Th>}
-            <Th cls={`own${preview ? ' first' : ''}`} width={preview ? '40%' : '27%'} locked={marker(false)}>Plain-language summary</Th>
-            <Th cls="own" width="10%" locked={marker(false)}>Reporter</Th>
-            <Th width="14%" locked={marker(true)}>Status</Th>
-            {!preview && <Th width="11%" locked={marker(true)}>Pull request</Th>}
-            <Th cls="last" width="11%" locked={marker(true)}>Target</Th>
+            {!preview && <Th {...th} label="#" cls="first" width="7%" locked={lock(true)} sortKey="number" />}
+            {!preview && <Th {...th} label="Title" width="20%" locked={lock(true)} />}
+            <Th {...th} label="Plain-language summary" cls={`own${preview ? ' first' : ''}`} width={preview ? '44%' : '27%'} locked={lock(false)} />
+            <Th {...th} label="Reporter" cls="own" width="11%" locked={lock(false)} />
+            <Th {...th} label="Status" width="15%" locked={lock(true)} sortKey="status" />
+            {!preview && <Th {...th} label="Pull request" width="10%" locked={lock(true)} />}
+            <Th {...th} label="Target" cls="last" width="10%" locked={lock(true)} sortKey="target" />
           </tr>
         </thead>
         <tbody>
           {rows.map((item) => {
             const status = effectiveStatus(item);
-            const late = status === 'delayed' && item.target && !item.override
-              ? daysBetween(item.target, today) : 0;
+            const late = status === 'delayed' && item.target && !item.override ? daysBetween(item.target, today) : 0;
             return (
               <tr key={item.number}>
                 {!preview && <td class="mono first">#{item.number}</td>}
-                {!preview && <td>{item.title}</td>}
-                <td class={`own${preview ? ' first' : ''}`}>{item.summary}</td>
-                <td class="own">{item.reporter}</td>
-                <td>
-                  <StatusBadge status={status} />
-                  {item.override && !preview && (
-                    <div class="mono override-note" title="Manual override; clears when GitHub's state changes">
-                      manual · {item.override.note}
-                    </div>
+                {!preview && (
+                  <td><a class="issue-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a></td>
+                )}
+                <td class={`own${preview ? ' first' : ''}`}>
+                  {preview ? (item.summary || item.title) : (
+                    <EditableCell
+                      label={`Summary for #${item.number}`} value={item.summary} placeholder={item.title} maxLength={500}
+                      onSave={(summary) => onEdit(item.number, { summary })}
+                    />
                   )}
                 </td>
-                {!preview && <td class={`mono${item.pr ? '' : ' muted'}`}>{prLabel(item)}</td>}
+                <td class="own">
+                  {preview ? displayReporter(item) : (
+                    <EditableCell
+                      label={`Reporter for #${item.number}`} value={item.reporter}
+                      placeholder={item.reporterFromGitHub ?? 'Add'} maxLength={120}
+                      onSave={(reporter) => onEdit(item.number, { reporter })}
+                    />
+                  )}
+                </td>
+                <td>
+                  <StatusBadge status={status} label={labels[status]} />
+                  {!preview && <OverrideControl item={item} labels={labels} onOverride={onOverride} />}
+                </td>
+                {!preview && <td class={`mono${item.prs.length ? '' : ' muted'}`}>{prLabel(item)}</td>}
                 <td class={`last${late > 0 ? ' late' : ''}`}>
                   {item.target ? shortDate(item.target) : 'None'}
-                  {late > 0 && <small>{late} days late</small>}
+                  {late > 0 && <small>{late} {late === 1 ? 'day' : 'days'} late</small>}
                 </td>
               </tr>
             );
@@ -222,5 +267,77 @@ function ItemsTable({ rows, today, preview }: { rows: Item[]; today: string; pre
       </table>
       {rows.length === 0 && <div class="empty">No items match this filter.</div>}
     </div>
+  );
+}
+
+type EditableProps = { label: string; value: string; placeholder: string; maxLength: number; onSave: (v: string) => void };
+
+function EditableCell({ label, value, placeholder, maxLength, onSave }: EditableProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const cancelled = useRef(false);
+
+  if (!editing) {
+    return (
+      <button type="button" class="cell-edit" aria-label={`Edit ${label.toLowerCase()}`} onClick={() => { setDraft(value); cancelled.current = false; setEditing(true); }}>
+        {value ? value : <span class="cell-placeholder">{placeholder}</span>}
+      </button>
+    );
+  }
+  const commit = () => {
+    if (cancelled.current) return;
+    cancelled.current = true;
+    setEditing(false);
+    if (draft.trim() !== value) onSave(draft.trim());
+  };
+  return (
+    <textarea
+      class="cell-input" aria-label={label} rows={2} maxLength={maxLength} value={draft} placeholder={placeholder}
+      ref={(el) => el?.focus()}
+      onInput={(e) => setDraft(e.currentTarget.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commit(); }
+        if (e.key === 'Escape') { cancelled.current = true; setEditing(false); }
+      }}
+    />
+  );
+}
+
+function OverrideControl({ item, labels, onOverride }: { item: ApiItem; labels: Record<Status, string>; onOverride: Props['onOverride'] }) {
+  const [open, setOpen] = useState(false);
+  const [status, setStatus] = useState<Status>(item.override?.status ?? item.derived);
+  const [note, setNote] = useState(item.override?.note ?? '');
+
+  if (!open) {
+    return item.override ? (
+      <button type="button" class="override-note mono link-btn" title="Manual status; clears when GitHub's state changes" onClick={() => setOpen(true)}>
+        manual{item.override.note ? ` · ${item.override.note}` : ''}
+      </button>
+    ) : (
+      <button type="button" class="override-set link-btn" onClick={() => { setStatus(item.derived); setNote(''); setOpen(true); }}>
+        Set manually
+      </button>
+    );
+  }
+  return (
+    <form
+      class="override-form"
+      onSubmit={(e) => { e.preventDefault(); onOverride(item.number, { status, note }); setOpen(false); }}
+    >
+      <label class="sr-only" for={`ov-s-${item.number}`}>Manual status for #{item.number}</label>
+      <select id={`ov-s-${item.number}`} value={status} onChange={(e) => setStatus(e.currentTarget.value as Status)}>
+        {STATUS_ORDER.map((s) => <option key={s} value={s}>{labels[s]}</option>)}
+      </select>
+      <label class="sr-only" for={`ov-n-${item.number}`}>Reason</label>
+      <input id={`ov-n-${item.number}`} type="text" maxLength={200} placeholder="Reason, e.g. waiting on client" value={note} onInput={(e) => setNote(e.currentTarget.value)} />
+      <div class="override-actions">
+        <button type="submit" class="btn btn-small">Save</button>
+        {item.override && (
+          <button type="button" class="link-btn" onClick={() => { onOverride(item.number, null); setOpen(false); }}>Use GitHub status</button>
+        )}
+        <button type="button" class="link-btn" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
   );
 }

@@ -1,5 +1,5 @@
-import { STATUS_LABEL, type Status } from '../data';
+import type { Status } from '../data';
 
-export function StatusBadge({ status }: { status: Status }) {
-  return <span class={`badge badge-${status}`}>{STATUS_LABEL[status]}</span>;
+export function StatusBadge({ status, label }: { status: Status; label: string }) {
+  return <span class={`badge badge-${status}`}>{label}</span>;
 }

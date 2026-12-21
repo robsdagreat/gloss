@@ -3,6 +3,7 @@ import { Command } from 'commander';
 import * as p from '@clack/prompts';
 import { initCommand } from './commands/init.js';
 import { syncCommand } from './commands/sync.js';
+import { studioCommand } from './commands/studio.js';
 import { explain } from './commands/common.js';
 
 const program = new Command()
@@ -27,6 +28,13 @@ program
   .description('Pull issues, linked pull requests and Project fields from GitHub')
   .option('--repo <owner/name>', 'repository (default: detected from git origin)')
   .action((opts) => syncCommand(opts));
+
+program
+  .command('studio')
+  .description('Open Studio in your browser, served locally on 127.0.0.1')
+  .option('--repo <owner/name>', 'repository (default: detected from git origin)')
+  .option('--no-open', 'print the link without opening a browser')
+  .action((opts) => studioCommand(opts));
 
 program.parseAsync().catch((err) => {
   p.log.error(explain(err));

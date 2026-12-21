@@ -145,7 +145,10 @@ export function normalizeIssue(node: IssueNode, projectId: string | null): RawIs
 
 export async function fetchIssues(
   client: GitHubClient,
-  opts: { owner: string; name: string; scope: IssueScope; projectId: string | null; targetField: string | null },
+  opts: {
+    owner: string; name: string; scope: IssueScope; projectId: string | null; targetField: string | null;
+    onPage?: (fetched: number) => void;
+  },
 ): Promise<RawIssue[]> {
   const filter =
     opts.scope.kind === 'label' ? { labels: [opts.scope.label] }
@@ -166,6 +169,7 @@ export async function fetchIssues(
     if (!data.repository) throw new Error(`Repository ${opts.owner}/${opts.name} is not visible to this token.`);
     const { nodes, pageInfo } = data.repository.issues;
     for (const node of nodes) if (node) out.push(normalizeIssue(node, opts.projectId));
+    opts.onPage?.(out.length);
     if (!pageInfo.hasNextPage) break;
     after = pageInfo.endCursor;
   }

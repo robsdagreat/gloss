@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { fixture, type Snapshot } from './data';
+import { devFixture, type ApiItem, type ApiSnapshot } from './data';
+import type { HumanPatch, OverridePatch } from '../../src/api-types';
+import { DEV, getSnapshot, runSync, saveHuman, saveOverride } from './api';
 import { Studio } from './components/Studio';
 import { Report } from './components/Report';
 
@@ -18,11 +20,17 @@ const NAV: { id: Route; label: string }[] = [
 
 export function App() {
   const [route, setRoute] = useState<Route>(readRoute);
-  const [data, setData] = useState<Snapshot>(fixture);
+  const [data, setData] = useState<ApiSnapshot | null>(DEV ? devFixture : null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncLog, setSyncLog] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    if (DEV) return;
+    getSnapshot().then(setData, (err: Error) => setLoadError(err.message));
+  }, []);
 
   useEffect(() => {
     const onHash = () => { setRoute(readRoute()); window.scrollTo(0, 0); };
@@ -37,31 +45,51 @@ export function App() {
   const showToast = (msg: string) => {
     setToast(msg);
     clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
   };
 
-  // Mockup only: simulates the server-sent-events log a real sync streams (milestone 3).
-  const sync = () => {
+  const replaceItem = (next: ApiItem) =>
+    setData((d) => d && { ...d, items: d.items.map((i) => (i.number === next.number ? next : i)) });
+
+  // Optimistic edit: show it now, roll back if the server refuses.
+  const update = async (n: number, local: (i: ApiItem) => ApiItem, remote: () => Promise<ApiItem>) => {
+    const before = data?.items.find((i) => i.number === n);
+    if (!before) return;
+    replaceItem(local(before));
+    if (DEV) return;
+    try {
+      replaceItem(await remote());
+    } catch (err) {
+      replaceItem(before);
+      showToast(`Not saved: ${(err as Error).message}`);
+    }
+  };
+
+  const onEdit = (n: number, patch: HumanPatch) => update(n, (i) => ({ ...i, ...patch }), () => saveHuman(n, patch));
+  const onOverride = (n: number, patch: OverridePatch) => update(n, (i) => ({ ...i, override: patch }), () => saveOverride(n, patch));
+
+  const sync = async () => {
     if (syncing) return;
     setSyncing(true);
-    const now = new Date();
-    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    const lines = [
-      `${hhmm} fetching issues from ${data.repo}…`,
-      `${hhmm} 31 issues, 18 linked pull requests`,
-      `${hhmm} #155 unchanged · #147 unchanged`,
-      `${hhmm} done · 0 rows changed`,
-    ];
     setSyncLog([]);
-    lines.forEach((line, i) => {
-      setTimeout(() => {
-        setSyncLog((log) => [...log, line]);
-        if (i === lines.length - 1) {
-          setSyncing(false);
-          setData((d) => ({ ...d, lastSync: hhmm, rowsChanged: 0 }));
+    if (DEV) {
+      setTimeout(() => { setSyncLog(['dev mode: no server, nothing synced']); setSyncing(false); }, 300);
+      return;
+    }
+    try {
+      await runSync((e) => {
+        if (e.type === 'log') setSyncLog((log) => [...log, e.line]);
+        if (e.type === 'done') setData(e.snapshot);
+        if (e.type === 'error') {
+          setSyncLog((log) => [...log, `failed · ${e.message}`]);
+          showToast(e.message);
         }
-      }, 350 * (i + 1));
-    });
+      });
+    } catch (err) {
+      showToast((err as Error).message);
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const goToExport = () => {
@@ -83,25 +111,40 @@ export function App() {
           ))}
         </nav>
         <div class="topbar-right">
-          <span class="mono muted">{location.host || '127.0.0.1'} · local only</span>
+          <span class="mono muted">{location.host} · local only</span>
           <button type="button" class="btn btn-solid" onClick={goToExport}>Export</button>
         </div>
       </header>
 
-      {route === 'items' && (
+      {!data && (
+        <main class="frame">
+          <section class="section hero">
+            <div class="hero-text">
+              <div class="eyebrow">Gloss Studio</div>
+              <p class="lede" role={loadError ? 'alert' : 'status'}>{loadError ?? 'Loading…'}</p>
+            </div>
+          </section>
+        </main>
+      )}
+
+      {data && route === 'items' && (
         <Studio
           data={data} syncing={syncing} syncLog={syncLog} onSync={sync}
+          onEdit={onEdit} onOverride={onOverride}
           onExport={(kind) => showToast(`${kind} export arrives in milestone 4.`)}
         />
       )}
-      {route === 'report' && <Report data={data} title="Booking app" />}
-      {route === 'settings' && (
+      {data && route === 'report' && <Report data={data} />}
+      {data && route === 'settings' && (
         <main class="frame">
           <section class="section hero">
             <div class="hero-text">
               <div class="eyebrow">Settings</div>
-              <h1 class="display">Settings come<br />with gloss init.</h1>
-              <p class="lede">Repo, Project, status rules and tracked columns are set in the terminal and stored outside the repository.</p>
+              <h1 class="display">Settings come<br />from gloss init.</h1>
+              <p class="lede">
+                Repo, Project, issue filter, status names and reporter source are set in the terminal and stored
+                outside the repository. Run <code class="mono">gloss init</code> again to change them.
+              </p>
             </div>
           </section>
         </main>

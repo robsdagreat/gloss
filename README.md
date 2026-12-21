@@ -3,8 +3,7 @@
 Local-first CLI with a browser UI that turns one developer's GitHub issues and pull
 requests into a progress sheet non-technical people can read.
 
-Status: milestone 2 (setup, sync and status engine). Studio (milestone 1 UI) still
-runs on fixture data in `ui/src/data.ts`; `gloss studio` arrives in milestone 3.
+Status: milestone 3 (local server and Studio). Exports arrive in milestone 4.
 
 ## Use
 
@@ -12,7 +11,13 @@ runs on fixture data in `ui/src/data.ts`; `gloss studio` arrives in milestone 3.
 npm install && npm run build
 node dist/cli/cli.js init     # run inside your project folder
 node dist/cli/cli.js sync
+node dist/cli/cli.js studio   # syncs if older than 15 min, then opens the browser
 ```
+
+`gloss studio` serves the UI on `127.0.0.1` at a random port and prints a one-time
+link. Edit the summary and reporter columns inline, set a manual status (it clears
+when GitHub's state changes), toggle the stakeholder preview, and sync with a live
+log. Without a GitHub login it opens on the last sync. `--no-open` prints the link only.
 
 `gloss init` finds your GitHub login (`GLOSS_GITHUB_TOKEN`, else `gh auth token`),
 detects the repo from `git remote get-url origin`, asks five questions (Project,
@@ -31,6 +36,10 @@ overrides the location.
   `https://api.github.com` is contacted, redirects are refused, and any GraphQL
   document containing a mutation or subscription is rejected before sending.
 - The token is read at runtime and never written to disk or logs; errors are scrubbed.
+- Studio server (`src/server/guard.ts`): binds `127.0.0.1` on a random port; a
+  per-session token is swapped for an `HttpOnly; SameSite=Strict` cookie; `Host` and
+  `Origin` are checked on every request; no CORS headers; every state change is a
+  JSON POST with an `X-Gloss` header; strict `self`-only Content-Security-Policy.
 - For a hard read-only guarantee, set `GLOSS_GITHUB_TOKEN` to a fine-grained token with
   Issues, Pull requests and Metadata read, plus Projects read.
 
