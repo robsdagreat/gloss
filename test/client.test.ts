@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { assertAllowedUrl, assertReadOnly, checkScopes, createClient, GitHubError } from '../src/github/client.js';
+import { assertAllowedUrl, assertOnlyCreateIssue, assertReadOnly, checkScopes, checkWriteScopes, createClient, createIssueWriter, GitHubError } from '../src/github/client.js';
+import { resolveWriteToken } from '../src/github/token.js';
 
 const FAKE = 'gho_FAKEtoken1234567890abcdefghijklmn';
 
@@ -107,5 +108,71 @@ describe('scope check (S5)', () => {
     const r = checkScopes({ kind: 'classic', scopes: ['gist', 'project', 'read:org', 'repo', 'workflow'] }, true);
     expect(r).toMatchObject({ ok: true, warning: expect.stringContaining('GLOSS_GITHUB_TOKEN') });
     expect((r as { warning: string }).warning).not.toContain('\n');
+  });
+});
+
+describe('the one write: createIssue only, one repository (S15)', () => {
+  it('allows exactly one createIssue and nothing else', () => {
+    expect(() => assertOnlyCreateIssue('mutation ($i: CreateIssueInput!) { createIssue(input: $i) { issue { number } } }')).not.toThrow();
+    const refused = [
+      'mutation { deleteIssue(input: {issueId: "x"}) { clientMutationId } }',
+      'mutation { createIssue(input: {}) { issue { number } } closeIssue(input: {}) { clientMutationId } }',
+      'mutation { createIssue: deleteIssue(input: {issueId: "x"}) { clientMutationId } }', // an alias cannot rename a field
+      'mutation { ...F } fragment F on Mutation { deleteIssue(input: {issueId: "x"}) { clientMutationId } }',
+      'mutation { ... on Mutation { deleteIssue(input: {issueId: "x"}) { clientMutationId } } }',
+      'mutation { createIssue(input: {}) @include(if: true) { issue { number } } }',
+      'mutation A { createIssue(input: {}) { issue { number } } } mutation B { createIssue(input: {}) { issue { number } } }',
+      'query { viewer { login } }',
+      'subscription { x }',
+      'not graphql',
+    ];
+    for (const doc of refused) expect(() => assertOnlyCreateIssue(doc), doc).toThrow(GitHubError);
+  });
+  it('sends the fixed document, pinned to the repository it was made for', async () => {
+    const fetchImpl = respond({ data: { createIssue: { issue: { number: 7, url: 'https://github.com/a/b/issues/7' } } } });
+    const writer = createIssueWriter(FAKE, 'R_kgDOabc', fetchImpl);
+    expect(await writer.createIssue({ title: 'Login fails', body: 'text', labelIds: ['LA_1'] })).toEqual({ number: 7, url: 'https://github.com/a/b/issues/7' });
+    const init = (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1];
+    const sent = JSON.parse(String(init.body));
+    expect(() => assertOnlyCreateIssue(sent.query)).not.toThrow();
+    expect(sent.variables).toEqual({ input: { repositoryId: 'R_kgDOabc', title: 'Login fails', body: 'text', labelIds: ['LA_1'] } });
+    expect(Object.keys(writer).sort()).toEqual(['createIssue', 'repositoryId', 'whoAmI']); // no way to pass a document
+  });
+  it('checks what it sends before sending', async () => {
+    const fetchImpl = respond({ data: {} });
+    const writer = createIssueWriter(FAKE, 'R_1', fetchImpl);
+    for (const bad of [{ title: '', body: '' }, { title: ' ', body: '' }, { title: 'x'.repeat(257), body: '' }, { title: 'x', body: 'y'.repeat(60_001) },
+      { title: 'x', body: '', labelIds: ['bad id!'] }, { title: 'x', body: '', labelIds: Array(11).fill('L') }]) {
+      await expect(writer.createIssue(bad)).rejects.toThrow(GitHubError);
+    }
+    expect(() => createIssueWriter(FAKE, 'R_1", "x": "y', fetchImpl)).toThrow(GitHubError);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+  it('explains a token that cannot write issues, without leaking it', async () => {
+    const fetchImpl = respond({ errors: [{ type: 'FORBIDDEN', message: `Resource not accessible by personal access token ${FAKE}` }] });
+    const err = await createIssueWriter(FAKE, 'R_1', fetchImpl).createIssue({ title: 'x', body: '' }).catch((e) => e);
+    expect(err.message).toMatch(/Issues: Read and write/);
+    expect(JSON.stringify(err) + err.message + err.stack).not.toContain(FAKE);
+  });
+  it('asks who the token belongs to with a query, and reports a classic token', async () => {
+    const fetchImpl = respond({ data: { viewer: { login: 'amina' } } }, { headers: { 'x-oauth-scopes': 'repo, workflow' } });
+    const who = await createIssueWriter(FAKE, 'R_1', fetchImpl).whoAmI();
+    expect(who.login).toBe('amina');
+    expect(() => assertReadOnly(JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body)).query)).not.toThrow();
+    expect(checkWriteScopes(who.scopes)).toMatch(/classic token \(repo, workflow\)/);
+  });
+  it('tells GitHub asking to slow down apart from other refusals', async () => {
+    for (const fetchImpl of [
+      respond({ message: 'You have exceeded a secondary rate limit.' }, { status: 403 }),
+      respond({ errors: [{ type: 'UNPROCESSABLE', message: 'was submitted too quickly' }] }),
+    ]) {
+      const err = await createIssueWriter(FAKE, 'R_1', fetchImpl).createIssue({ title: 'x', body: '' }).catch((e) => e);
+      expect(err.kind).toBe('rate_limit');
+    }
+  });
+  it('reads the write token only from GLOSS_GITHUB_WRITE_TOKEN', () => {
+    expect(resolveWriteToken({ GLOSS_GITHUB_WRITE_TOKEN: ' w ' })).toBe('w');
+    expect(resolveWriteToken({ GLOSS_GITHUB_TOKEN: 'r' })).toBeNull();
+    expect(resolveWriteToken({})).toBeNull();
   });
 });

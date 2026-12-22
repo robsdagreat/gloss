@@ -302,3 +302,41 @@ export async function fetchProjectIssues(
   }
   return { issues, skipped };
 }
+
+export type ImportTarget = {
+  id: string;
+  nameWithOwner: string;
+  isPrivate: boolean;
+  labels: { id: string; name: string }[];
+  /** Import markers found in the 100 most recent issues: marker → the issue that has it. */
+  imported: Map<string, { number: number; url: string }>;
+};
+
+export const IMPORT_MARKER = /<!-- gloss-import:([0-9a-f]{12}) -->/g;
+
+/** What `gloss import` needs to know before creating anything. Read with the read token. */
+export async function readImportTarget(client: GitHubClient, owner: string, name: string): Promise<ImportTarget | null> {
+  const data = await client.query<{
+    repository: {
+      id: string; nameWithOwner: string; isPrivate: boolean;
+      labels: { nodes: { id: string; name: string }[] };
+      issues: { nodes: { number: number; url: string; body: string }[] };
+    } | null;
+  }>(
+    `query ImportTarget($owner: String!, $name: String!) {
+      repository(owner: $owner, name: $name) {
+        id nameWithOwner isPrivate
+        labels(first: 100, orderBy: { field: NAME, direction: ASC }) { nodes { id name } }
+        issues(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number url body } }
+      }
+    }`,
+    { owner, name },
+  );
+  const repo = data.repository;
+  if (!repo) return null;
+  const imported = new Map<string, { number: number; url: string }>();
+  for (const issue of repo.issues.nodes) {
+    for (const m of issue.body.matchAll(IMPORT_MARKER)) imported.set(m[1]!, { number: issue.number, url: issue.url });
+  }
+  return { id: repo.id, nameWithOwner: repo.nameWithOwner, isPrivate: repo.isPrivate, labels: repo.labels.nodes, imported };
+}

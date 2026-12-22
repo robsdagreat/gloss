@@ -5,6 +5,7 @@ import { initCommand } from './commands/init.js';
 import { syncCommand } from './commands/sync.js';
 import { studioCommand } from './commands/studio.js';
 import { exportCommand } from './commands/export.js';
+import { importCommand } from './commands/import.js';
 import { explain } from './commands/common.js';
 import { createRequire } from 'node:module';
 
@@ -53,6 +54,24 @@ program
   .option('--format <xlsx|csv|html>', 'file type', 'html')
   .option('--out <path>', 'output file (default: ~/Downloads/<name>-progress-<date>.<ext>)')
   .action((opts) => exportCommand(opts));
+
+program
+  .command('import [file]')
+  .description('Turn pasted messages from reporters or testers into GitHub issues (the only command that writes)')
+  .option('--repo <owner/name>', 'repository to create the issues in (default: detected from git origin)')
+  .option('--project <link|owner/number>', "pick the repository from a Project board sheet's repositories")
+  .option('--label <name>', 'add an existing label to every issue (repeatable)', (v: string, all: string[] = []) => [...all, v])
+  .option('--reporter <name>', 'who reported these, when the text does not say')
+  .option('--keep-mentions', 'leave @names live, so GitHub notifies those people')
+  .option('--max <n>', 'create at most this many issues (default 25, at most 100)')
+  .option('--dry-run', 'preview the issues; needs no write token')
+  .option('-y, --yes', 'create without questions (leaves out messages with contact details on public repos)')
+  .addHelpText('after', `
+Reads the messages from [file], from a pipe, or from your $EDITOR when neither is given.
+Splits chat exports (WhatsApp, Slack, Teams copies) per message, lists per item and
+other text per paragraph. Creates issues only with GLOSS_GITHUB_WRITE_TOKEN: a
+fine-grained token with Issues "Read and write" on the chosen repositories alone.`)
+  .action((file, opts) => importCommand(file, opts));
 
 program.parseAsync().catch((err) => {
   p.log.error(explain(err));

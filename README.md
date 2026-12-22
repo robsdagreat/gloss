@@ -49,6 +49,20 @@ preview; sync with a live log. Without a GitHub login it opens on the last sync.
 Exports (from Studio's Share list or `gloss export`) contain exactly the stakeholder
 preview's columns: summary, reporter, status and deadline, with your column names.
 
+**Import messages as issues.** `gloss import notes.txt` (or a pipe, or your
+`$EDITOR` when no file is given) turns messages from reporters and testers into
+GitHub issues: one per chat message (WhatsApp exports, Slack or Teams copies), list
+item or paragraph. You see every draft first and tick the ones to create. The
+reporter is credited in the issue and filled in on your sheet. `@names` are shown
+as code so nobody is pinged (`--keep-mentions` to keep them), contact details are
+flagged, and running the same import again creates nothing new (Gloss checks the
+repository's 100 most recent issues for earlier imports). `--dry-run` previews
+without any write token.
+
+This is the only command that writes to GitHub, and it needs its own token in
+`GLOSS_GITHUB_WRITE_TOKEN`: a fine-grained token with Issues "Read and write" on only
+the repositories you import into. Gloss never uses your `gh` login to write.
+
 Non-interactive setup: `init --yes [--repo owner/name] [--project N|<link>|none]
 [--sheet board|repo] [--label L | --milestone N] [--deadline <field>|milestone|iteration|none]
 [--statuses board|rules] [--reporter author|manual|label:PREFIX]`.
@@ -62,7 +76,9 @@ overrides the location.
 
 - Every GitHub request goes through `src/github/client.ts`: only
   `https://api.github.com` is contacted, redirects are refused, and any GraphQL
-  document containing a mutation or subscription is rejected before sending.
+  document containing a mutation or subscription is rejected before sending. The
+  only write, creating an issue for `gloss import`, is one fixed document sent by a
+  separate writer that accepts no GraphQL from its callers.
 - The token is read at runtime and never written to disk or logs; errors are scrubbed.
 - Studio server (`src/server/guard.ts`): binds `127.0.0.1` on a random port; a
   per-session token is swapped for an `HttpOnly; SameSite=Strict` cookie; `Host` and
@@ -74,8 +90,10 @@ overrides the location.
   a CSP that allows only its own hashed style block and embedded fonts.
 - For a hard read-only guarantee, set `GLOSS_GITHUB_TOKEN` to a fine-grained token with
   Issues, Pull requests and Metadata read, plus Projects read.
+- `gloss import` is the one exception: it creates issues, and nothing else, with a
+  separate `GLOSS_GITHUB_WRITE_TOKEN` (S15 in SECURITY.md).
 
-See [SECURITY.md](SECURITY.md) for the threat model and the S1–S14 checklist.
+See [SECURITY.md](SECURITY.md) for the threat model and the S1–S15 checklist.
 
 ## Develop
 

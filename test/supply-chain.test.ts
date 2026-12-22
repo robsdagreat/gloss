@@ -52,6 +52,25 @@ describe('S14: network access only to the GitHub API, in one place', () => {
   });
 });
 
+describe('S15: the only write lives in one command', () => {
+  const WRITE = /createIssueWriter|resolveWriteToken|GLOSS_GITHUB_WRITE_TOKEN|commands\/import/;
+  it('only the client, the token lookup, the import command and the CLI entry know about writing', () => {
+    const users = files('src').filter((f) => WRITE.test(code(f))).sort();
+    expect(users).toEqual([join('src', 'cli.ts'), join('src', 'commands', 'import.ts'), join('src', 'github', 'client.ts'), join('src', 'github', 'token.ts')].sort());
+  });
+  it('Studio (server and UI) cannot reach the write path', () => {
+    for (const f of [...files('src/server'), ...files('ui/src')]) {
+      expect(code(f), f).not.toMatch(/createIssueWriter|createIssue\b|commands\/import|GLOSS_GITHUB_WRITE_TOKEN/);
+    }
+  });
+  it('no GraphQL mutation text outside the client', () => {
+    for (const f of files('src')) {
+      if (f === join('src', 'github', 'client.ts')) continue;
+      expect(code(f), f).not.toMatch(/['"`]\s*mutation\b/);
+    }
+  });
+});
+
 describe('S8: minimal, pinned dependencies with a committed lockfile', () => {
   const pkg = JSON.parse(read('package.json'));
   it('pins every dependency to an exact version', () => {
