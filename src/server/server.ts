@@ -1,30 +1,40 @@
 // The Studio server: bundled UI plus a small JSON API, on 127.0.0.1 only.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { ApiItem, ApiSnapshot, HumanPatch, OverridePatch, SyncEvent } from '../api-types.js';
-import { STATUSES } from '../api-types.js';
-import type { RawIssue } from '../github/queries.js';
-import { localToday, type Status } from '../status.js';
-import type { Config, RepoFiles, Store } from '../store.js';
-import { describeChanges, fingerprint, type SyncChanges } from '../sync.js';
+import type { SyncEvent } from '../api-types.js';
+import type { SheetRead } from '../commands/common.js';
+import { saveSync } from '../commands/common.js';
+import type { Config, SheetFiles, Store } from '../store.js';
+import { describeChanges, fingerprint, reresolve } from '../sync.js';
 import {
   checkMutation, checkSession, checkTransport, LOOPBACK, newSessionToken,
   SECURITY_HEADERS, sessionCookie, tokensEqual, type GuardContext,
 } from './guard.js';
 import type { StaticFile } from './static.js';
 import { buildExport, type ExportKind } from '../export/index.js';
+import { htmlReport } from '../export/html.js';
+import { styleFromQuery } from '../export-style.js';
+import { parseIssueRanges } from '../ranges.js';
+import { scopeSnapshot } from '../report-model.js';
+import { applySetup, HttpError, parseItemsPatch, parseOverride, toSnapshot } from './api.js';
+import { randomBytes } from 'node:crypto';
+import type { ApiImportOptions } from '../api-types.js';
+import type { ImportTarget } from '../github/queries.js';
+import { addDrafts, emptyDrafts, type DraftsFile } from '../import/stored.js';
+import { applyDraftPatch, checkParents, parseAdd, parseRemove, parseTarget, parseUpdate, sheetRepos, toDraftsSnapshot, toImportOptions } from './drafts-api.js';
 
-const MAX_BODY = 64 * 1024;
-const LIMITS = { summary: 500, reporter: 120, notes: 2000, overrideNote: 200 };
+export { toSnapshot } from './api.js';
+
+const MAX_BODY = 256 * 1024; // a bulk edit lists row keys
 
 export type StudioDeps = {
-  files: RepoFiles;
+  files: SheetFiles;
   config: Config;
   staticFiles: Map<string, StaticFile>;
-  /** Fetches from GitHub; outside the store lock. Throws with a user-facing message on failure. */
-  fetchIssues: (onLog: (line: string) => void) => Promise<RawIssue[]>;
-  /** Merges into the store; always run under the lock. */
-  merge: (issues: RawIssue[]) => Promise<SyncChanges>;
+  /** Reads the sheet from GitHub; outside the store lock. Throws with a user-facing message on failure. */
+  read: (config: Config, onLog: (line: string) => void) => Promise<SheetRead>;
+  /** Reads a repository's labels, people, milestones and issue types for the Import page. Read token only. */
+  importTarget?: (repo: string) => Promise<ImportTarget>;
   now?: () => Date;
 };
 
@@ -38,7 +48,7 @@ export type Studio = {
   close: () => Promise<void>;
 };
 
-/** One in-process lock for every read-modify-write of the store. */
+/** One in-process lock for every read-modify-write of the config and store. */
 function createLock() {
   let tail: Promise<unknown> = Promise.resolve();
   return <T>(fn: () => Promise<T>): Promise<T> => {
@@ -46,40 +56,6 @@ function createLock() {
     tail = run.catch(() => {});
     return run;
   };
-}
-
-export function toSnapshot(store: Store, config: Config, now: Date): ApiSnapshot {
-  const items: ApiItem[] = Object.values(store.items)
-    .filter((it) => it.github.inScope)
-    .sort((a, b) => b.github.number - a.github.number)
-    .map(({ github: g, human: h, status }) => ({
-      number: g.number,
-      title: g.title,
-      url: g.url,
-      state: g.state,
-      prs: g.prs,
-      target: g.target,
-      closedAt: g.closedAt,
-      derived: status,
-      reporterFromGitHub: g.reporterFromGitHub,
-      summary: h.summary,
-      reporter: h.reporter,
-      notes: h.notes,
-      override: h.override ? { status: h.override.status, note: h.override.note } : null,
-    }));
-  return {
-    repo: { owner: config.repo.owner, name: config.repo.name },
-    project: config.project ? { number: config.project.number, title: config.project.title } : null,
-    statusLabels: config.statusLabels,
-    delayedEnabled: config.targetField !== null,
-    lastSync: store.lastSync,
-    today: localToday(now),
-    items,
-  };
-}
-
-class HttpError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
 }
 
 async function readJson(req: IncomingMessage): Promise<unknown> {
@@ -95,32 +71,6 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   } catch {
     throw new HttpError(400, 'Invalid JSON');
   }
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-export function parseHumanPatch(body: unknown): HumanPatch {
-  if (!isRecord(body)) throw new HttpError(400, 'Expected an object');
-  const patch: HumanPatch = {};
-  for (const [key, value] of Object.entries(body)) {
-    if (key !== 'summary' && key !== 'reporter' && key !== 'notes') throw new HttpError(400, `Unknown field: ${key}`);
-    if (typeof value !== 'string') throw new HttpError(400, `${key} must be text`);
-    if (value.length > LIMITS[key]) throw new HttpError(400, `${key} is longer than ${LIMITS[key]} characters`);
-    patch[key] = value.trim();
-  }
-  return patch;
-}
-
-export function parseOverride(body: unknown): OverridePatch {
-  if (body === null) return null;
-  if (!isRecord(body)) throw new HttpError(400, 'Expected an object or null');
-  const { status, note, ...rest } = body;
-  if (Object.keys(rest).length) throw new HttpError(400, 'Unknown fields');
-  if (typeof status !== 'string' || !STATUSES.includes(status as Status)) throw new HttpError(400, 'Unknown status');
-  if (typeof note !== 'string' || note.length > LIMITS.overrideNote) throw new HttpError(400, 'note must be short text');
-  return { status: status as Status, note: note.trim() };
 }
 
 function send(res: ServerResponse, status: number, body: string | Buffer, type: string, extra: Record<string, string> = {}) {
@@ -160,16 +110,32 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
   let ctx: GuardContext = { port: 0, token: cookieSecret };
   let syncing = false;
 
-  const snapshot = () => lock(async () => toSnapshot(await deps.files.readStore(deps.config.repo.id), deps.config, now()));
+  let config = deps.config;
+  const optionsCache = new Map<string, ApiImportOptions>();
 
-  const editItem = (n: number, edit: (item: Store['items'][string]) => void) =>
+  const readDrafts = async (): Promise<DraftsFile> => {
+    const file = (await deps.files.readDrafts()) ?? emptyDrafts(null);
+    const repos = sheetRepos(config);
+    return file.repo && repos.includes(file.repo) ? file : { ...file, repo: repos[0] ?? null };
+  };
+  /** Changes the drafts under the lock, then answers with all of them. */
+  const editDrafts = (change: (file: DraftsFile) => DraftsFile | Promise<DraftsFile>, extra: Record<string, unknown> = {}) =>
     lock(async () => {
-      const store = await deps.files.readStore(deps.config.repo.id);
-      const item = store.items[String(n)];
-      if (!item || !item.github.inScope) throw new HttpError(404, `No issue #${n}`);
-      edit(item);
+      const next = await change(await readDrafts());
+      await deps.files.writeDrafts(next);
+      return { ...toDraftsSnapshot(next, config), ...extra };
+    });
+  const snapshot = () => lock(async () => toSnapshot(await deps.files.readStore(config), config, now()));
+
+  /** Edits rows under the lock, then answers with the whole new snapshot. */
+  const editItems = (keys: string[], edit: (item: Store['items'][string]) => void) =>
+    lock(async () => {
+      const store = await deps.files.readStore(config);
+      const items = keys.map((k) => store.items[k]);
+      if (items.some((it) => !it || !it.github.inScope)) throw new HttpError(404, 'One or more rows are not on this sheet');
+      for (const it of items) edit(it!);
       await deps.files.writeStore(store);
-      return toSnapshot(store, deps.config, now()).items.find((i) => i.number === n)!;
+      return toSnapshot(store, config, now());
     });
 
   async function streamSync(res: ServerResponse) {
@@ -179,10 +145,14 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
     const emit = (event: SyncEvent) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
     const stamp = () => now().toTimeString().slice(0, 5);
     try {
-      emit({ type: 'log', line: `${stamp()} reading ${deps.config.repo.owner}/${deps.config.repo.name} from GitHub…` });
-      const issues = await deps.fetchIssues((line) => emit({ type: 'log', line: `${stamp()} ${line}` }));
-      const changes = await lock(() => deps.merge(issues));
-      const lines = describeChanges(changes, deps.config.statusLabels);
+      emit({ type: 'log', line: `${stamp()} reading ${config.sheet.kind === 'project' ? config.project!.title : 'issues'} from GitHub…` });
+      const read = await deps.read(config, (line) => emit({ type: 'log', line: `${stamp()} ${line}` }));
+      const changes = await lock(async () => {
+        const result = await saveSync(deps.files, config, read);
+        config = result.config;
+        return result.changes;
+      });
+      const lines = describeChanges(changes, config);
       for (const line of lines) emit({ type: 'log', line: `${stamp()} ${line}` });
       emit({ type: 'log', line: `${stamp()} done · ${changes.total} issues · ${lines.length ? 'rows changed' : 'no rows changed'}` });
       emit({ type: 'done', snapshot: await snapshot() });
@@ -235,12 +205,60 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
     const exp = /^\/api\/export\/(xlsx|csv|html)$/.exec(path);
     if (exp) {
       if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
-      const out = buildExport(await snapshot(), exp[1] as ExportKind);
+      let snap = await snapshot();
+      const issues = url.searchParams.get('issues');
+      if (issues !== null) {
+        const parsed = parseIssueRanges(issues, snap.sheet.repos);
+        if (!parsed.ok) return json(res, 400, { error: parsed.error });
+        snap = scopeSnapshot(snap, parsed.ranges);
+      }
+      const out = buildExport(snap, exp[1] as ExportKind);
       return send(res, 200, out.body, out.type, {
         'content-disposition': `attachment; filename="${out.filename}"`,
         // If the report were ever rendered on Studio's origin, sandbox it away from the session.
         ...(exp[1] === 'html' ? { 'content-security-policy': `sandbox; ${SECURITY_HEADERS['content-security-policy']}` } : {}),
       });
+    }
+
+    // The HTML report as it would download, for the Preview page's frame. Read-only; the style in
+    // the query is only tried, never saved. Sandboxed (no scripts, its own origin), and only
+    // Studio itself may frame it.
+    if (path === '/api/preview/html') {
+      if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
+      let snap = await snapshot();
+      const issues = url.searchParams.get('issues');
+      if (issues) {
+        const parsed = parseIssueRanges(issues, snap.sheet.repos);
+        if (!parsed.ok) return json(res, 400, { error: parsed.error });
+        snap = scopeSnapshot(snap, parsed.ranges);
+      }
+      const style = styleFromQuery(url.searchParams);
+      if (!style.ok) return json(res, 400, { error: style.error });
+      const { html, csp } = htmlReport({ ...snap, style: style.style });
+      return send(res, 200, html, 'text/html; charset=utf-8', {
+        'content-security-policy': `sandbox; ${csp}; frame-ancestors 'self'`,
+        'x-frame-options': 'SAMEORIGIN',
+      });
+    }
+
+    if (path === '/api/drafts') {
+      if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
+      return json(res, 200, toDraftsSnapshot(await lock(readDrafts), config));
+    }
+    if (path === '/api/drafts/options') {
+      if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
+      const { repo } = await lock(readDrafts);
+      if (!repo) return json(res, 404, { error: 'This sheet has no repository yet. Run a sync first.' });
+      const cached = url.searchParams.get('refresh') ? undefined : optionsCache.get(repo);
+      if (cached) return json(res, 200, cached);
+      if (!deps.importTarget) return json(res, 503, { error: 'No GitHub login. Run `gh auth login`, then restart gloss studio.' });
+      try {
+        const options = toImportOptions(await deps.importTarget(repo));
+        optionsCache.set(repo, options);
+        return json(res, 200, options);
+      } catch (err) {
+        return json(res, 502, { error: (err as Error).message || 'Could not read the repository from GitHub' });
+      }
     }
 
     // Everything else changes state.
@@ -251,17 +269,75 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
       await readJson(req);
       return streamSync(res);
     }
-    const item = /^\/api\/items\/(\d{1,9})$/.exec(path);
-    if (item) {
-      const patch = parseHumanPatch(await readJson(req));
-      return json(res, 200, await editItem(Number(item[1]), (it) => Object.assign(it.human, patch)));
+    if (path === '/api/items') {
+      const { keys, patch, useForNewIssues } = parseItemsPatch(await readJson(req));
+      if (useForNewIssues) {
+        await lock(async () => {
+          config = { ...config, newIssueReporter: patch.reporter ?? '' };
+          await deps.files.writeConfig(config);
+        });
+      }
+      return json(res, 200, await editItems(keys, (it) => Object.assign(it.human, patch)));
     }
-    const override = /^\/api\/items\/(\d{1,9})\/override$/.exec(path);
-    if (override) {
-      const patch = parseOverride(await readJson(req));
-      return json(res, 200, await editItem(Number(override[1]), (it) => {
-        it.human.override = patch ? { ...patch, fingerprint: fingerprint(it.github) } : null;
+    if (path === '/api/override') {
+      const { key, override } = parseOverride(await readJson(req), config);
+      return json(res, 200, await editItems([key], (it) => {
+        it.human.override = override ? { ...override, fingerprint: fingerprint(it.github) } : null;
       }));
+    }
+    if (path === '/api/setup') {
+      const body = await readJson(req);
+      return json(res, 200, await lock(async () => {
+        const result = applySetup(config, body);
+        config = result.config;
+        await deps.files.writeConfig(config);
+        let store = await deps.files.readStore(config);
+        if (result.reresolve) {
+          store = reresolve(store, config);
+          await deps.files.writeStore(store);
+        }
+        return toSnapshot(store, config, now());
+      }));
+    }
+    if (path === '/api/drafts/add') {
+      const add = parseAdd(await readJson(req));
+      let result: { added: number; skipped: { text: string; reason: string }[] } = { added: 0, skipped: [] };
+      const snap = await editDrafts((file) => {
+        const out = addDrafts(file, add.text, add, now(), () => randomBytes(8).toString('hex'));
+        result = { added: out.added, skipped: out.skipped.map((s) => ({ text: s.text.slice(0, 200), reason: s.reason })) };
+        return out.file;
+      });
+      return json(res, 200, { ...snap, ...result });
+    }
+    if (path === '/api/drafts/update') {
+      const { id, patch } = parseUpdate(await readJson(req));
+      return json(res, 200, await editDrafts((file) => {
+        const i = file.drafts.findIndex((d) => d.id === id);
+        if (i < 0) throw new HttpError(404, 'No such draft');
+        const drafts = [...file.drafts];
+        drafts[i] = applyDraftPatch(drafts[i]!, patch);
+        const next = { ...file, drafts };
+        if ('parent' in patch) checkParents(next, id);
+        return next;
+      }));
+    }
+    if (path === '/api/drafts/remove') {
+      const ids = new Set(parseRemove(await readJson(req)));
+      // Sub-issues of a discarded epic stay, with no epic.
+      return json(res, 200, await editDrafts((file) => ({
+        ...file,
+        drafts: file.drafts.filter((d) => !ids.has(d.id))
+          .map((d) => (d.parent?.kind === 'draft' && ids.has(d.parent.id) && d.state !== 'published' ? { ...d, parent: null } : d)),
+      })));
+    }
+    if (path === '/api/drafts/target') {
+      const { repo, board } = parseTarget(await readJson(req), config);
+      // Issue numbers belong to one repository: epics given by number are cleared when it changes.
+      return json(res, 200, await editDrafts((file) => ({
+        ...file, repo, ...(board !== undefined ? { board } : {}),
+        drafts: repo === file.repo ? file.drafts
+          : file.drafts.map((d) => (d.parent?.kind === 'issue' && d.state !== 'published' ? { ...d, parent: null } : d)),
+      })));
     }
     return json(res, 404, { error: 'Not found' });
   }

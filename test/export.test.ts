@@ -7,7 +7,8 @@ import type { ApiItem, ApiSnapshot } from '../src/api-types.js';
 import { toCsv, csvField } from '../src/export/csv.js';
 import { toHtml } from '../src/export/html.js';
 import { toXlsx } from '../src/export/xlsx.js';
-import { EXPORT_COLUMNS, exportTable, exportFilename } from '../src/report-model.js';
+import { exportColumns, exportTable, exportFilename } from '../src/report-model.js';
+import type { StatusDef } from '../src/status.js';
 
 const FORMULAS = [
   '=1+1',
@@ -28,26 +29,42 @@ const MARKUP = [
 const PLAIN = ['Café, "quoted", and\nnew line', 'Normal text'];
 const ALL = [...FORMULAS, ...MARKUP, ...PLAIN];
 
-const base: Omit<ApiItem, 'number' | 'summary' | 'reporter' | 'title'> = {
-  url: 'https://github.com/acme/app/issues/1', state: 'OPEN', prs: [], target: '2026-12-10', closedAt: null,
-  derived: 'delayed', reporterFromGitHub: null, notes: '', override: null,
+const base: Omit<ApiItem, 'number' | 'key' | 'summary' | 'reporter' | 'title' | 'displayTitle'> = {
+  repo: 'acme/app', url: 'https://github.com/acme/app/issues/1', state: 'OPEN', prs: [], deadline: '2026-12-10',
+  deadlineFromGitHub: false, closedAt: null, derived: 'opt:3', reporterFromGitHub: null, notes: '', override: null,
 };
 
+// Status names, column names and the Project title are typed by people too.
+const statuses: StatusDef[] = [
+  { id: 'opt:1', label: '=1+1', kind: 'done', optionId: '1', origin: 'user' },
+  { id: 'opt:2', label: '<b>In progress</b>', kind: 'active', optionId: '2', origin: 'user' },
+  { id: 'opt:3', label: '@Blocked', kind: 'attention', optionId: '3', origin: 'user' },
+  { id: 'delayed', label: '"><img src=x onerror=alert(1)>', kind: 'attention', origin: 'user' },
+  { id: 'wont_do', label: '-Dropped', kind: 'dropped', origin: 'user' },
+];
+const columns = { summary: '=SUM(A1)', reporter: '<script>alert("col")</script>', status: '+Status', deadline: '@Due', notes: '=Note' };
+
 // Every injection string appears in every exported field: summary, reporter,
-// override note (report meta), status label and the project title.
+// notes, override note (report meta), status names, column names and the Project title.
 const snapshot: ApiSnapshot = {
-  repo: { owner: 'acme', name: 'app' },
-  project: { number: 1, title: '<script>alert("title")</script>' },
-  statusLabels: { done: '=1+1', in_progress: '<b>In progress</b>', delayed: '@Delayed', pending: '-Pending', wont_do: "Won't do" },
-  delayedEnabled: true,
+  sheet: { kind: 'project', name: 'App', repos: ['acme/app'] },
+  project: { number: 1, title: '<script>alert("title")</script>', url: '' },
+  statuses,
+  columns,
+  setup: {} as ApiSnapshot['setup'],
+  tips: [],
   lastSync: null,
   today: '2026-12-21',
   items: ALL.map((s, i) => ({
     ...base,
+    key: `acme/app#${i + 1}`,
     number: i + 1,
     title: s,
+    displayTitle: s,
     summary: s,
     reporter: s,
+    notes: s,
+    derived: statuses[i % statuses.length]!.id,
     override: i % 2 ? { status: 'delayed', note: s } : null,
   })),
 };
@@ -70,14 +87,21 @@ function unzipEntry(buf: Buffer, name: string): string {
 describe('shared columns', () => {
   it('preview, CSV and xlsx use the same headers', () => {
     const { headers } = exportTable(snapshot);
-    expect(headers).toEqual(EXPORT_COLUMNS.map((c) => c.header));
+    expect(headers).toEqual(exportColumns(snapshot).map((c) => c.header));
+    expect(headers).toEqual(Object.values(columns));
     const csvHeader = toCsv(snapshot).toString('utf8').replace(/^\uFEFF/, '').split('\r\n')[0];
-    expect(csvHeader).toBe(headers.map((h) => `"${h}"`).join(','));
+    expect(csvHeader).toBe(`"'=SUM(A1)","<script>alert(""col"")</script>","'+Status","'@Due","'=Note"`);
     const sheet = unzipEntry(toXlsx(snapshot), 'xl/worksheets/sheet1.xml');
-    for (const h of headers) expect(sheet).toContain(`<t xml:space="preserve">${h}</t>`);
+    expect(sheet).toContain('<t xml:space="preserve">&lt;script&gt;alert(&quot;col&quot;)&lt;/script&gt;</t>');
+  });
+  it('leaves the notes column out when no row has a note', () => {
+    const quiet = { ...snapshot, items: snapshot.items.map((i) => ({ ...i, notes: ' ' })) };
+    expect(exportColumns(quiet).map((c) => c.key)).toEqual(['summary', 'reporter', 'status', 'deadline']);
+    expect(toCsv(quiet).toString('utf8').split('\r\n')[0]).not.toContain('Note');
+    expect(toHtml(quiet)).not.toContain('class="note"');
   });
   it('makes safe file names', () => {
-    expect(exportFilename({ ...snapshot, repo: { owner: 'a', name: '../../etc/pass wd"' } }, 'csv')).toBe('etc-pass-wd-progress-2026-12-21.csv');
+    expect(exportFilename({ ...snapshot, project: { number: 1, title: '../../etc/pass wd"', url: '' } }, 'csv')).toBe('etc-pass-wd-progress-2026-12-21.csv');
   });
 });
 
@@ -91,10 +115,12 @@ describe('CSV (S12)', () => {
     expect(text.startsWith('\uFEFF')).toBe(true);
     // Parse RFC 4180: every field is quoted.
     const fields = [...text.slice(1).matchAll(/"((?:[^"]|"")*)"/g)].map((m) => m[1]!.replace(/""/g, '"'));
-    expect(fields.length).toBe((snapshot.items.length + 1) * EXPORT_COLUMNS.length);
+    expect(fields.length).toBe((snapshot.items.length + 1) * 5);
     for (const f of fields) expect(/^[=+\-@\t\r]/.test(f), JSON.stringify(f)).toBe(false);
     expect(fields).toContain("'=HYPERLINK(\"http://evil.example\",\"click\")");
     expect(fields).toContain('Café, "quoted", and\nnew line');
+    expect(fields).toContain("'=1+1"); // a status name
+    expect(fields).toContain("'-Dropped");
   });
 });
 
@@ -111,13 +137,16 @@ describe('xlsx (S12)', () => {
   });
   it('marks formula-like cells with the quotePrefix style', () => {
     expect(styles).toMatch(/<xf [^>]*quotePrefix="1"/);
-    const quotedStyle = [...styles.matchAll(/<xf [^/]*?(?:\/>|>)/g)].slice(1).findIndex((m) => m[0].includes('quotePrefix'));
+    // cellXfs entries (the first <xf> belongs to cellStyleXfs); quoted body is 3, quoted header 4.
+    const xfs = [...styles.slice(styles.indexOf('<cellXfs')).matchAll(/<xf [^>]*>/g)].map((m) => m[0]);
+    const quoted = new Set(xfs.flatMap((x, i) => (x.includes('quotePrefix="1"') ? [i] : [])));
+    expect([...quoted]).toEqual([3, 4]);
     const cellRe = /<c r="[A-Z]+\d+" t="inlineStr" s="(\d+)"><is><t xml:space="preserve">([^<]*)<\/t>/g;
     let checked = 0;
     for (const [, style, raw] of sheet.matchAll(cellRe)) {
       const value = raw!.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
       if (/^[=+\-@\t\r]/.test(value)) {
-        expect(Number(style), value).toBe(quotedStyle);
+        expect(quoted.has(Number(style)), value).toBe(true);
         checked++;
       }
     }
@@ -157,6 +186,10 @@ describe('HTML report (S13)', () => {
       expect(ALLOWED.has(name), tag).toBe(true);
       expect(tag, tag).not.toMatch(/\son\w+\s*=/i); // no event handler attributes
       expect(tag, tag).not.toMatch(/\s(src|href|action|style)\s*=/i);
+      // Classes are fixed names, never text from GitHub or a user.
+      for (const cls of /\sclass="([^"]*)"/.exec(tag)?.[1]?.split(' ') ?? []) {
+        expect(['eyebrow', 'page', 'frame', 'head', 'lede', 'tiles', 'tile', 'num', 'lab', 'glabel', 'last', 'text', 'meta', 'note', 'badge', 'done', 'active', 'attention', 'waiting', 'dropped', 'empty', 'foot'], tag).toContain(cls);
+      }
     }
     expect(html.match(/<\/style>/g)).toHaveLength(1);
   });
@@ -165,6 +198,7 @@ describe('HTML report (S13)', () => {
     expect(html).toContain('&quot;&gt;&lt;img src=x onerror=alert(1)&gt;');
     expect(html).toContain('&#39; onmouseover=&#39;alert(1)');
     expect(html).toContain('&lt;script&gt;alert(&quot;title&quot;)&lt;/script&gt;');
+    expect(html).toContain('&lt;b&gt;In progress&lt;/b&gt;'); // a status name
   });
   it('sends a strict CSP whose hash matches the only style block', () => {
     const csp = /<meta http-equiv="Content-Security-Policy" content="([^"]+)">/.exec(html)![1]!;
@@ -178,5 +212,45 @@ describe('HTML report (S13)', () => {
   it('makes no network requests', () => {
     expect(style.replace(/url\(data:font\/woff2;base64,[A-Za-z0-9+/=]+\)/g, '')).not.toMatch(/url\(|@import/);
     for (const tag of tags) expect(tag).not.toMatch(/https?:/);
+  });
+});
+
+describe('export style (Preview page)', () => {
+  it('accepts only checked values', async () => {
+    const { parseStyle } = await import('../src/export-style.js');
+    expect(parseStyle({})).toEqual({ ok: true, style: { title: '', intro: '', accent: '#141413', font: 'sans', paper: 'warm' } });
+    expect(parseStyle({ title: ' Q4\n\tbooking ', accent: '#0f6b73' })).toMatchObject({ ok: true, style: { title: 'Q4 booking', accent: '#0F6B73' } });
+    for (const bad of [{ accent: 'red' }, { accent: '#123456;}body{x' }, { accent: '#12345' }, { font: 'comic' }, { paper: 'black' },
+      { title: 'x'.repeat(81) }, { intro: 'x'.repeat(301) }, { title: 3 }, { other: 1 }, null, [], 'serif']) {
+      expect(parseStyle(bad).ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it('styles the HTML report, escaped, with the CSP hash still matching', () => {
+    const html = toHtml({ ...snapshot, style: { title: '<script>alert(1)</script>', intro: '"><img src=x>', accent: '#5B3A8C', font: 'serif', paper: 'white' } });
+    expect(html).toContain('<h1>&lt;script&gt;alert(1)&lt;/script&gt;:<br>');
+    expect(html).toContain('<p class="lede">&quot;&gt;&lt;img src=x&gt;</p>');
+    expect(html).toContain('html,body{background:#FFFFFF}');
+    expect(html).toContain("font-family:Georgia,'Times New Roman',serif");
+    expect(html).not.toContain("font-family:'Inter'"); // Inter is not embedded when unused
+    const style = /<style>([\s\S]*?)<\/style>/.exec(html)![1]!;
+    const hash = createHash('sha256').update(style, 'utf8').digest('base64');
+    expect(html).toContain(`style-src 'sha256-${hash}'`);
+  });
+  it('a hand-edited style that fails the checks falls back to the default look', () => {
+    const html = toHtml({ ...snapshot, style: { title: '', intro: '', accent: 'red;}*{display:none', font: 'sans', paper: 'warm' } as never });
+    expect(html).not.toContain('display:none');
+    expect(html).toContain('h1,.num{color:#141413}');
+  });
+  it('fills the spreadsheet header with the accent and sets the font; the filter covers every column', () => {
+    const plain = toXlsx(snapshot);
+    expect(unzipEntry(plain, 'xl/styles.xml')).toContain('<name val="Calibri"/>');
+    expect(unzipEntry(plain, 'xl/styles.xml')).not.toMatch(/fontId="1" fillId="2"/);
+    const styled = toXlsx({ ...snapshot, style: { title: '', intro: '', accent: '#F6E4DA', font: 'mono', paper: 'warm' } });
+    const styles = unzipEntry(styled, 'xl/styles.xml');
+    expect(styles).toContain('<fgColor rgb="FFF6E4DA"/>');
+    expect(styles).toContain('<color rgb="FF141413"/>'); // dark ink on a light accent
+    expect(styles).toContain('<name val="Consolas"/>');
+    expect(styles).toMatch(/fontId="1" fillId="2"/);
+    expect(unzipEntry(styled, 'xl/workbook.xml')).toContain('Progress!$A$1:$E$1'); // five columns with notes
   });
 });

@@ -1,6 +1,8 @@
 // Studio API client. Same-origin only; state changes are JSON POSTs with the
 // X-Gloss header the server requires (S4). The session cookie is HttpOnly.
-import type { ApiItem, ApiSnapshot, HumanPatch, OverridePatch, SyncEvent } from '../../src/api-types';
+import type {
+  ApiDrafts, ApiImportOptions, ApiSnapshot, DraftsAdd, DraftsRemove, DraftsTarget, DraftsUpdate, ItemsPatch, OverridePatch, SetupPatch, SyncEvent,
+} from '../../src/api-types';
 
 export const DEV = import.meta.env.DEV; // `npm run dev`: fixture data, no server
 
@@ -22,8 +24,27 @@ export async function getSnapshot(): Promise<ApiSnapshot> {
   return (await res.json()) as ApiSnapshot;
 }
 
-export const saveHuman = (n: number, patch: HumanPatch) => post<ApiItem>(`/api/items/${n}`, patch);
-export const saveOverride = (n: number, patch: OverridePatch) => post<ApiItem>(`/api/items/${n}/override`, patch);
+/** Every change answers with the whole new snapshot: bulk edits and Setup changes touch many rows. */
+export const saveItems = (body: ItemsPatch) => post<ApiSnapshot>('/api/items', body);
+export const saveOverride = (body: OverridePatch) => post<ApiSnapshot>('/api/override', body);
+export const saveSetup = (body: SetupPatch) => post<ApiSnapshot>('/api/setup', body);
+
+// Import drafts: kept on this machine; `gloss import --drafts` publishes them.
+export async function getDrafts(): Promise<ApiDrafts> {
+  const res = await fetch('/api/drafts', { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
+  return (await res.json()) as ApiDrafts;
+}
+/** Labels, people, milestones and issue types of the target repository (read from GitHub by the server). */
+export async function getImportOptions(refresh = false): Promise<ApiImportOptions> {
+  const res = await fetch(`/api/drafts/options${refresh ? '?refresh=1' : ''}`, { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
+  return (await res.json()) as ApiImportOptions;
+}
+export const addDrafts = (body: DraftsAdd) => post<ApiDrafts>('/api/drafts/add', body);
+export const updateDraft = (body: DraftsUpdate) => post<ApiDrafts>('/api/drafts/update', body);
+export const removeDrafts = (body: DraftsRemove) => post<ApiDrafts>('/api/drafts/remove', body);
+export const setDraftTarget = (body: DraftsTarget) => post<ApiDrafts>('/api/drafts/target', body);
 
 /** POST /api/sync streams server-sent events in the response body. */
 export async function runSync(onEvent: (e: SyncEvent) => void): Promise<void> {

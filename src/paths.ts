@@ -16,6 +16,7 @@ export function repoKey(owner: string, name: string): string {
   return `${clean(owner)}__${clean(name)}`;
 }
 
-export function repoDir(owner: string, name: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(dataRoot(env), repoKey(owner, name));
+/** One folder per Project board, e.g. `project__acme__4`. */
+export function projectKey(owner: string, number: number): string {
+  return `project__${owner.toLowerCase().replace(/[^a-z0-9._-]/g, '_')}__${number}`;
 }

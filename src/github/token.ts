@@ -38,3 +38,23 @@ export function tokenHelp(reason: 'no_gh' | 'not_logged_in'): string {
     ? 'Gloss reads your GitHub login from the GitHub CLI. Install it (https://cli.github.com), run `gh auth login`, then try again. Or set GLOSS_GITHUB_TOKEN.'
     : 'You are not logged in to GitHub. Run `gh auth login`, then try again. Or set GLOSS_GITHUB_TOKEN.';
 }
+
+/**
+ * The write token for `gloss import` (S15). Only GLOSS_GITHUB_WRITE_TOKEN: never
+ * the gh login, so writing is always a deliberate, separate setup.
+ */
+export function resolveWriteToken(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.GLOSS_GITHUB_WRITE_TOKEN?.trim() || null;
+}
+
+export const WRITE_TOKEN_HELP = [
+  'Creating issues needs its own token, kept apart from the one Gloss reads with:',
+  '  1. Open https://github.com/settings/personal-access-tokens/new',
+  '  2. Repository access: "Only select repositories", and pick the repositories you import into',
+  '  3. Permissions: Issues → "Read and write" (nothing else)',
+  '  4. Run: read -rs GLOSS_GITHUB_WRITE_TOKEN && export GLOSS_GITHUB_WRITE_TOKEN',
+  '     then paste the token and press Enter (this keeps it out of your shell history)',
+  '  To also put new issues on the Project board (--board): add Projects → "Read and write"',
+  '  under the board owner\'s permissions. Gloss checks this before creating anything.',
+  'Or add --dry-run to preview the issues without creating them.',
+].join('\n');

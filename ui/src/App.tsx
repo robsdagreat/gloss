@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { devFixture, type ApiItem, type ApiSnapshot } from './data';
-import type { HumanPatch, OverridePatch } from '../../src/api-types';
-import { DEV, getSnapshot, runSync, saveHuman, saveOverride } from './api';
+import type { HumanPatch, SetupPatch } from '../../src/api-types';
+import { DEV, getSnapshot, runSync, saveItems, saveOverride, saveSetup } from './api';
 import { Studio } from './components/Studio';
-import { Report } from './components/Report';
+import { Preview } from './components/Preview';
+import { Setup } from './components/Setup';
+import { Import } from './components/Import';
 
-type Route = 'items' | 'report' | 'settings';
+type Route = 'items' | 'preview' | 'import' | 'setup';
 
 function readRoute(): Route {
   const r = location.hash.replace(/^#\/?/, '');
-  return r === 'report' || r === 'settings' ? r : 'items';
+  if (r === 'report') return 'preview'; // the old Report page's address
+  return r === 'preview' || r === 'setup' || r === 'import' ? r : 'items';
 }
 
 const NAV: { id: Route; label: string }[] = [
   { id: 'items', label: 'Items' },
-  { id: 'report', label: 'Report' },
-  { id: 'settings', label: 'Settings' },
+  { id: 'preview', label: 'Preview' },
+  { id: 'import', label: 'Import' },
+  { id: 'setup', label: 'Setup' },
 ];
 
 export function App() {
@@ -25,6 +29,7 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [syncLog, setSyncLog] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [rangeText, setRangeText] = useState(''); // the Issues box, shared by Items and Preview
   const toastTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -39,7 +44,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.title = route === 'report' ? 'Gloss report' : 'Gloss Studio';
+    document.title = route === 'preview' ? 'Gloss preview' : 'Gloss Studio';
   }, [route]);
 
   const showToast = (msg: string) => {
@@ -48,25 +53,49 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3200);
   };
 
-  const replaceItem = (next: ApiItem) =>
-    setData((d) => d && { ...d, items: d.items.map((i) => (i.number === next.number ? next : i)) });
-
-  // Optimistic edit: show it now, roll back if the server refuses.
-  const update = async (n: number, local: (i: ApiItem) => ApiItem, remote: () => Promise<ApiItem>) => {
-    const before = data?.items.find((i) => i.number === n);
-    if (!before) return;
-    replaceItem(local(before));
-    if (DEV) return;
+  /**
+   * Shows a change at once, then takes the server's snapshot (or rolls back if it refuses).
+   * Answers whether the change was saved.
+   */
+  const change = async (local: (d: ApiSnapshot) => ApiSnapshot, remote: () => Promise<ApiSnapshot>): Promise<boolean> => {
+    const before = data;
+    if (!before) return false;
+    setData(local(before));
+    if (DEV) return true;
     try {
-      replaceItem(await remote());
+      setData(await remote());
+      return true;
     } catch (err) {
-      replaceItem(before);
+      setData(before);
       showToast(`Not saved: ${(err as Error).message}`);
+      return false;
     }
   };
 
-  const onEdit = (n: number, patch: HumanPatch) => update(n, (i) => ({ ...i, ...patch }), () => saveHuman(n, patch));
-  const onOverride = (n: number, patch: OverridePatch) => update(n, (i) => ({ ...i, override: patch }), () => saveOverride(n, patch));
+  const patchRows = (keys: string[], patch: HumanPatch) => (d: ApiSnapshot): ApiSnapshot => {
+    const set = new Set(keys);
+    const edit = (i: ApiItem): ApiItem => {
+      const next = { ...i, ...patch, deadline: i.deadline } as ApiItem;
+      if (patch.deadline !== undefined && !i.deadlineFromGitHub) next.deadline = patch.deadline || null;
+      return next;
+    };
+    return { ...d, items: d.items.map((i) => (set.has(i.key) ? edit(i) : i)) };
+  };
+
+  const onEdit = (key: string, patch: HumanPatch) => void change(patchRows([key], patch), () => saveItems({ keys: [key], patch }));
+  const onBulk = async (keys: string[], patch: HumanPatch, useForNewIssues: boolean) => {
+    const ok = await change(patchRows(keys, patch), () => saveItems({ keys, patch, useForNewIssues }));
+    if (ok) showToast(`Updated ${keys.length} ${keys.length === 1 ? 'row' : 'rows'}${useForNewIssues ? ', and new issues will get the same reporter' : ''}.`);
+    return ok;
+  };
+  const onOverride = (key: string, override: { status: string; note: string } | null) =>
+    void change((d) => ({ ...d, items: d.items.map((i) => (i.key === key ? { ...i, override } : i)) }), () => saveOverride({ key, override }));
+  const onSetup = async (patch: SetupPatch, saved = 'Saved. Every row now follows the new setup.') => {
+    if (DEV) { showToast('Setup changes need the server: run gloss studio.'); return false; }
+    const ok = await change((d) => d, () => saveSetup(patch));
+    if (ok) showToast(saved);
+    return ok;
+  };
 
   const sync = async () => {
     if (syncing) return;
@@ -130,25 +159,16 @@ export function App() {
       {data && route === 'items' && (
         <Studio
           data={data} syncing={syncing} syncLog={syncLog} onSync={sync}
-          onEdit={onEdit} onOverride={onOverride}
+          onEdit={onEdit} onBulk={onBulk} onOverride={onOverride} rangeText={rangeText} onRange={setRangeText}
           onExport={(kind) => showToast(DEV ? 'Exports need the server: run gloss studio.' : `Downloading the ${kind.toUpperCase()} export…`)}
         />
       )}
-      {data && route === 'report' && <Report data={data} />}
-      {data && route === 'settings' && (
-        <main class="frame">
-          <section class="section hero">
-            <div class="hero-text">
-              <div class="eyebrow">Settings</div>
-              <h1 class="display">Settings come<br />from gloss init.</h1>
-              <p class="lede">
-                Repo, Project, issue filter, status names and reporter source are set in the terminal and stored
-                outside the repository. Run <code class="mono">gloss init</code> again to change them.
-              </p>
-            </div>
-          </section>
-        </main>
-      )}
+      {data && route === 'preview' && <Preview data={data} rangeText={rangeText} onRange={setRangeText}
+        onSave={(patch) => onSetup(patch, patch.exportStyle === null ? "Back to Gloss's look." : 'Saved. Exports now use this style.')} />}
+      {data && route === 'setup' && <Setup data={data} onSave={onSetup} />}
+      {data && route === 'import' && (DEV
+        ? <main class="frame"><section class="section hero"><div class="hero-text"><div class="eyebrow">Import</div><p class="lede">Import needs the server: run gloss studio.</p></div></section></main>
+        : <Import sheetName={data.sheet.name} onToast={showToast} />)}
 
       {toast && <div class="toast" role="status">{toast}</div>}
     </>

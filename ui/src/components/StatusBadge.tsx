@@ -1,5 +1,6 @@
-import type { Status } from '../data';
+import type { StatusKind } from '../data';
 
-export function StatusBadge({ status, label }: { status: Status; label: string }) {
-  return <span class={`badge badge-${status}`}>{label}</span>;
+/** The colour comes from the status's kind, so any board column gets a sensible one. */
+export function StatusBadge({ kind, label }: { kind: StatusKind; label: string }) {
+  return <span class={`badge badge-${kind}`}>{label}</span>;
 }
