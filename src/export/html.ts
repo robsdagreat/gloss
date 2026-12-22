@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import type { ApiSnapshot } from '../api-types.js';
-import { effectiveStatus, longDate, displaySummary, reportGroups, reportMeta, reportTiles, reportTitle, countByStatus } from '../report-model.js';
+import { countByKind, kindOf, longDate, displaySummary, reportGroups, reportMeta, reportTiles, reportTitle, statusLabel } from '../report-model.js';
 import { escapeHtml as e } from './escape.js';
 
 const require = createRequire(import.meta.url);
@@ -49,8 +49,8 @@ ul.last{padding-bottom:24px}ul.last li:last-child{border-bottom:0;padding-bottom
 .text{font-size:16px;overflow-wrap:anywhere}.meta{font-size:13px;color:#5F5E58;margin-top:4px;overflow-wrap:anywhere}
 .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
 .badge::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
-.done{background:#E3EEE6;color:#1F5A3A}.in_progress{background:#E1E9F5;color:#234E8C}.delayed{background:#F6E4DA;color:#9A3F14}
-.pending,.wont_do{background:#ECEAE3;color:#55544E}
+.done{background:#E3EEE6;color:#1F5A3A}.active{background:#E1E9F5;color:#234E8C}.attention{background:#F6E4DA;color:#9A3F14}
+.waiting,.dropped{background:#ECEAE3;color:#55544E}
 .empty{padding:32px 48px;color:#5F5E58;font-size:14px}
 .foot{padding:32px 48px 40px;border-top:1px dashed #B9B7AE;color:#5F5E58;letter-spacing:0.02em;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px}
 @media (max-width:640px){.page{padding:0}.head,.glabel,.empty,.foot{padding-left:20px;padding-right:20px}ul{padding:0 20px}.tile{flex-basis:50%}.tile:first-child{padding-left:20px}h1{font-size:34px}}
@@ -60,8 +60,7 @@ export function toHtml(snapshot: ApiSnapshot): string {
   const style = fonts() + CSS;
   const hash = createHash('sha256').update(style, 'utf8').digest('base64');
   const csp = `default-src 'none'; style-src 'sha256-${hash}'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'`;
-  const t = countByStatus(snapshot.items);
-  const labels = snapshot.statusLabels;
+  const t = countByKind(snapshot);
 
   const tiles = reportTiles(snapshot)
     .map((tile) => `<div class="tile"><div class="num">${tile.value}</div><div class="lab">${e(tile.label)}</div></div>`)
@@ -72,9 +71,9 @@ export function toHtml(snapshot: ApiSnapshot): string {
     ? '<div class="empty">No requests to show yet.</div>'
     : groups.map((g, gi) => {
         const items = g.items.map((item) => {
-          const status = effectiveStatus(item);
-          const meta = reportMeta(item);
-          return `<li><div><div class="text">${e(displaySummary(item))}</div>${meta ? `<div class="meta">${e(meta)}</div>` : ''}</div><span class="badge ${status}">${e(labels[status])}</span></li>`;
+          // The class is a fixed kind name, never text from GitHub.
+          const meta = reportMeta(snapshot, item);
+          return `<li><div><div class="text">${e(displaySummary(item))}</div>${meta ? `<div class="meta">${e(meta)}</div>` : ''}</div><span class="badge ${kindOf(snapshot, item)}">${e(statusLabel(snapshot, item))}</span></li>`;
         }).join('');
         return `<div class="glabel">${e(g.label)}</div><ul${gi === groups.length - 1 ? ' class="last"' : ''}>${items}</ul>`;
       }).join('');

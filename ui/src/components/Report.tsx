@@ -1,12 +1,13 @@
-import { displaySummary, effectiveStatus, longDate, reportGroups, reportMeta, reportTiles, reportTitle, countByStatus, type ApiSnapshot } from '../data';
+import {
+  countByKind, displaySummary, kindOf, longDate, reportGroups, reportMeta, reportTiles, reportTitle, statusLabel, type ApiSnapshot,
+} from '../data';
 import { StatusBadge } from './StatusBadge';
 
 // The stakeholder report. The HTML export (src/export/html.ts) renders the same
 // groups, tiles and lines from src/report-model.ts.
 export function Report({ data }: { data: ApiSnapshot }) {
-  const done = countByStatus(data.items).done;
+  const done = countByKind(data).done;
   const groups = reportGroups(data);
-  const labels = data.statusLabels;
 
   return (
     <main class="report-page">
@@ -31,15 +32,14 @@ export function Report({ data }: { data: ApiSnapshot }) {
             <div class="group-label">{g.label}</div>
             <ul class={`group${gi === groups.length - 1 ? ' group-last' : ''}`}>
               {g.items.map((item) => {
-                const status = effectiveStatus(item);
-                const meta = reportMeta(item);
+                const meta = reportMeta(data, item);
                 return (
-                  <li key={item.number}>
+                  <li key={item.key}>
                     <div>
                       <div class="item-text">{displaySummary(item)}</div>
                       {meta && <div class="item-meta">{meta}</div>}
                     </div>
-                    <StatusBadge status={status} label={labels[status]} />
+                    <StatusBadge kind={kindOf(data, item)} label={statusLabel(data, item)} />
                   </li>
                 );
               })}

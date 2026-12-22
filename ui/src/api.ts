@@ -1,6 +1,6 @@
 // Studio API client. Same-origin only; state changes are JSON POSTs with the
 // X-Gloss header the server requires (S4). The session cookie is HttpOnly.
-import type { ApiItem, ApiSnapshot, HumanPatch, OverridePatch, SyncEvent } from '../../src/api-types';
+import type { ApiSnapshot, ItemsPatch, OverridePatch, SetupPatch, SyncEvent } from '../../src/api-types';
 
 export const DEV = import.meta.env.DEV; // `npm run dev`: fixture data, no server
 
@@ -22,8 +22,10 @@ export async function getSnapshot(): Promise<ApiSnapshot> {
   return (await res.json()) as ApiSnapshot;
 }
 
-export const saveHuman = (n: number, patch: HumanPatch) => post<ApiItem>(`/api/items/${n}`, patch);
-export const saveOverride = (n: number, patch: OverridePatch) => post<ApiItem>(`/api/items/${n}/override`, patch);
+/** Every change answers with the whole new snapshot: bulk edits and Setup changes touch many rows. */
+export const saveItems = (body: ItemsPatch) => post<ApiSnapshot>('/api/items', body);
+export const saveOverride = (body: OverridePatch) => post<ApiSnapshot>('/api/override', body);
+export const saveSetup = (body: SetupPatch) => post<ApiSnapshot>('/api/setup', body);
 
 /** POST /api/sync streams server-sent events in the response body. */
 export async function runSync(onEvent: (e: SyncEvent) => void): Promise<void> {

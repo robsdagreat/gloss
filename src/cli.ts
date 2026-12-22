@@ -18,26 +18,30 @@ const program = new Command()
 
 program
   .command('init')
-  .description('Set up Gloss for a repository, then run the first sync')
+  .description('Set up Gloss for a repository or a Project board, then run the first sync')
   .option('--repo <owner/name>', 'repository (default: detected from git origin)')
-  .option('--project <number|none>', 'GitHub Project number, or none')
-  .option('--label <name>', 'only issues with this label')
-  .option('--milestone <number>', 'only issues in this milestone')
-  .option('--target-field <name|none>', 'Project date field used for Delayed')
+  .option('--project <number|link|none>', 'a Project linked to the repo (number), or any board by link or owner/number')
+  .option('--sheet <board|repo>', 'when the board spans several repositories: all of it, or this repo only')
+  .option('--label <name>', 'only issues with this label (repository sheets)')
+  .option('--milestone <number>', 'only issues in this milestone (repository sheets)')
+  .option('--deadline <source>', 'a Project date field name, milestone, iteration[:name] or none')
+  .option('--statuses <board|rules>', "the board's Status columns, or Gloss's own rules")
   .option('--reporter <source>', 'author, manual or label:<prefix>')
-  .option('-y, --yes', 'accept defaults for anything not given as a flag')
+  .option('-y, --yes', 'accept what Gloss detects for anything not given as a flag')
   .action((opts) => initCommand(opts));
 
 program
   .command('sync')
   .description('Pull issues, linked pull requests and Project fields from GitHub')
   .option('--repo <owner/name>', 'repository (default: detected from git origin)')
+  .option('--project <link|owner/number>', 'a Project board sheet')
   .action((opts) => syncCommand(opts));
 
 program
   .command('studio')
   .description('Open Studio in your browser, served locally on 127.0.0.1')
   .option('--repo <owner/name>', 'repository (default: detected from git origin)')
+  .option('--project <link|owner/number>', 'a Project board sheet')
   .option('--no-open', 'print the link without opening a browser')
   .action((opts) => studioCommand(opts));
 
@@ -45,8 +49,9 @@ program
   .command('export')
   .description('Write a spreadsheet, CSV or one-file HTML report from the last sync')
   .option('--repo <owner/name>', 'repository (default: detected from git origin)')
+  .option('--project <link|owner/number>', 'a Project board sheet')
   .option('--format <xlsx|csv|html>', 'file type', 'html')
-  .option('--out <path>', 'output file (default: <repo>-progress-<date>.<ext> here)')
+  .option('--out <path>', 'output file (default: ~/Downloads/<name>-progress-<date>.<ext>)')
   .action((opts) => exportCommand(opts));
 
 program.parseAsync().catch((err) => {

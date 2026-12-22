@@ -2,14 +2,14 @@
 // is an inline string: no formula element is ever written. Formula-like text
 // also gets the quotePrefix style, so editing the cell later keeps it as text (S12).
 import type { ApiSnapshot } from '../api-types.js';
-import { EXPORT_COLUMNS, exportTable } from '../report-model.js';
+import { exportColumns, exportTable } from '../report-model.js';
 import { escapeXml, isFormulaLike } from './escape.js';
 import { zip } from './zip.js';
 
 const SHEET_NAME = 'Progress';
 
 // Style indexes into cellXfs below.
-const STYLE = { body: 1, header: 2, bodyQuoted: 3 } as const;
+const STYLE = { body: 1, header: 2, bodyQuoted: 3, headerQuoted: 4 } as const; // headers are user-named columns
 
 function colLetter(index: number): string {
   let n = index + 1;
@@ -26,11 +26,12 @@ function cell(ref: string, value: string, style: number): string {
   return `<c r="${ref}" t="inlineStr" s="${style}"><is><t xml:space="preserve">${escapeXml(value)}</t></is></c>`;
 }
 
-function sheetXml(headers: string[], rows: string[][]): string {
-  const cols = EXPORT_COLUMNS.map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.width}" customWidth="1"/>`).join('');
+function sheetXml(widths: number[], headers: string[], rows: string[][]): string {
+  const cols = widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join('');
   const lines = [headers, ...rows].map((row, r) => {
     const cells = row.map((value, c) => {
-      const style = r === 0 ? STYLE.header : isFormulaLike(value) ? STYLE.bodyQuoted : STYLE.body;
+      const quoted = isFormulaLike(value);
+      const style = r === 0 ? (quoted ? STYLE.headerQuoted : STYLE.header) : quoted ? STYLE.bodyQuoted : STYLE.body;
       return cell(`${colLetter(c)}${r + 1}`, value, style);
     });
     return `<row r="${r + 1}">${cells.join('')}</row>`;
@@ -41,7 +42,7 @@ function sheetXml(headers: string[], rows: string[][]): string {
 }
 
 const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="49" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1" quotePrefix="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="49" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/><xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1" quotePrefix="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="49" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" quotePrefix="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
@@ -64,6 +65,6 @@ export function toXlsx(snapshot: ApiSnapshot): Buffer {
     { name: 'xl/workbook.xml', data: b(WORKBOOK) },
     { name: 'xl/_rels/workbook.xml.rels', data: b(WORKBOOK_RELS) },
     { name: 'xl/styles.xml', data: b(STYLES) },
-    { name: 'xl/worksheets/sheet1.xml', data: b(sheetXml(headers, rows)) },
+    { name: 'xl/worksheets/sheet1.xml', data: b(sheetXml(exportColumns(snapshot).map((c) => c.width), headers, rows)) },
   ]);
 }

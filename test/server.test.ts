@@ -8,10 +8,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import page from './fixtures/issues-page.json' with { type: 'json' };
 import { startStudio, type Studio } from '../src/server/server.js';
 import { cookieName } from '../src/server/guard.js';
-import { normalizeIssue, type IssuesPage } from '../src/github/queries.js';
-import { DEFAULT_STATUS_LABELS } from '../src/status.js';
-import { RepoFiles, type Config } from '../src/store.js';
-import { mergeIntoStore } from '../src/commands/common.js';
+import { boardValues, normalizeIssue, type RepoIssuesPage } from '../src/github/queries.js';
+import { NOTHING_AVAILABLE, SheetFiles } from '../src/store.js';
+import { saveSync, type SheetRead } from '../src/commands/common.js';
+import { repoConfig } from './helpers.js';
 
 type Res = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
 
@@ -32,16 +32,15 @@ function call(port: number, opts: { method?: string; path?: string; headers?: Re
   });
 }
 
-const config: Config = {
-  version: 1,
-  repo: { owner: 'acme', name: 'booking-app', id: 'R_1' },
-  project: { id: 'PVT_main', number: 4, title: 'Booking' },
-  scope: { kind: 'all' },
-  targetField: { id: 'F_1', name: 'Target' },
-  statusLabels: DEFAULT_STATUS_LABELS,
-  reporter: { kind: 'label', prefix: 'reporter:' },
-};
-const issues = (page as unknown as { data: IssuesPage }).data.repository!.issues.nodes.map((n) => normalizeIssue(n, 'PVT_main'));
+const available = { ...NOTHING_AVAILABLE, dateFields: [{ id: 'F_1', name: 'Target' }] };
+const config = repoConfig({ available });
+const issues = (page as unknown as { data: RepoIssuesPage }).data.repository!.issues.nodes.map((n) => {
+  const item = n.projectItems?.nodes.find((x) => x.project.id === 'PVT_main');
+  return normalizeIssue(n, item ? boardValues(item.fieldValues.nodes) : null);
+});
+const read: SheetRead = { issues, skipped: { pullRequests: 0, drafts: 0, hidden: 0 }, available };
+const K = 'acme/booking-app#147';
+let files: SheetFiles;
 
 let studio: Studio;
 let host: string;
@@ -53,17 +52,16 @@ const ok = () => ({ host, cookie });
 const post = () => ({ host, cookie, origin, 'x-gloss': '1', 'content-type': 'application/json' });
 
 beforeAll(async () => {
-  const files = new RepoFiles('acme', 'booking-app', { GLOSS_DATA_DIR: await mkdtemp(join(tmpdir(), 'gloss-srv-')) });
-  await mergeIntoStore(files, config, issues);
+  files = SheetFiles.forRepo('acme', 'booking-app', { GLOSS_DATA_DIR: await mkdtemp(join(tmpdir(), 'gloss-srv-')) });
+  const { config: saved } = await saveSync(files, config, read);
   studio = await startStudio({
     files,
-    config,
+    config: saved,
     staticFiles: new Map([
       ['/index.html', { body: Buffer.from('<!doctype html><title>Studio</title>'), type: 'text/html; charset=utf-8' }],
       ['/assets/app.js', { body: Buffer.from('console.log(1)'), type: 'text/javascript' }],
     ]),
-    fetchIssues: async (log) => { log('5 issues read'); return issues; },
-    merge: (next) => mergeIntoStore(files, config, next),
+    read: async (_config, log) => { log('5 issues read'); return read; },
   });
   host = `127.0.0.1:${studio.port}`;
   origin = `http://${host}`;
@@ -180,8 +178,13 @@ describe('S4: no CORS, state changes need POST + token + Origin', () => {
     expect(Object.keys(res.headers).filter((h) => h.startsWith('access-control'))).toEqual([]);
     expect(res.headers['content-security-policy']).toContain("default-src 'self'");
   });
-  it('rejects mutations missing any requirement', async () => {
-    const body = JSON.stringify({ summary: 'x' });
+  it('rejects mutations missing any requirement, on every mutating route', async () => {
+    const bodies: Record<string, string> = {
+      '/api/items': JSON.stringify({ keys: [K], patch: { summary: 'x' } }),
+      '/api/override': JSON.stringify({ key: K, override: null }),
+      '/api/setup': JSON.stringify({ stripTitlePrefix: true }),
+      '/api/sync': '{}',
+    };
     const cases: [string, Record<string, string>, number][] = [
       ['no cookie', { host, origin, 'x-gloss': '1', 'content-type': 'application/json' }, 401],
       ['no Origin', { host, cookie, 'x-gloss': '1', 'content-type': 'application/json' }, 403],
@@ -189,48 +192,97 @@ describe('S4: no CORS, state changes need POST + token + Origin', () => {
       ['form content type', { host, cookie, origin, 'x-gloss': '1', 'content-type': 'application/x-www-form-urlencoded' }, 415],
       ['text/plain', { host, cookie, origin, 'x-gloss': '1', 'content-type': 'text/plain' }, 415],
     ];
-    for (const [name, headers, status] of cases) {
-      expect((await call(studio.port, { method: 'POST', path: '/api/items/147', headers, body })).status, name).toBe(status);
+    for (const [path, body] of Object.entries(bodies)) {
+      for (const [name, headers, status] of cases) {
+        expect((await call(studio.port, { method: 'POST', path, headers, body })).status, `${path}: ${name}`).toBe(status);
+      }
     }
   });
   it('rejects GET on a mutating route', async () => {
-    expect((await call(studio.port, { path: '/api/sync', headers: ok() })).status).toBe(405);
-    expect((await call(studio.port, { path: '/api/items/147', headers: ok() })).status).toBe(405);
+    for (const path of ['/api/sync', '/api/items', '/api/override', '/api/setup']) {
+      expect((await call(studio.port, { path, headers: ok() })).status, path).toBe(405);
+    }
   });
 });
 
 describe('API', () => {
+  const send = (path: string, value: unknown) => call(studio.port, { method: 'POST', path, headers: post(), body: JSON.stringify(value) });
+  const row = (snap: { items: { key: string }[] }, key = K) => snap.items.find((i) => i.key === key) as Record<string, unknown>;
+
   it('edits human columns only, with validation', async () => {
-    const res = await call(studio.port, { method: 'POST', path: '/api/items/147', headers: post(), body: JSON.stringify({ summary: '  Times are wrong.  ', reporter: 'Jean' }) });
+    const res = await send('/api/items', { keys: [K], patch: { summary: '  Times are wrong.  ', reporter: 'Jean' } });
     expect(res.status).toBe(200);
-    expect(JSON.parse(res.body)).toMatchObject({ number: 147, summary: 'Times are wrong.', reporter: 'Jean' });
-    for (const bad of [{ title: 'hacked' }, { summary: 5 }, { summary: 'x'.repeat(501) }, []]) {
-      expect((await call(studio.port, { method: 'POST', path: '/api/items/147', headers: post(), body: JSON.stringify(bad) })).status).toBe(400);
+    expect(row(JSON.parse(res.body))).toMatchObject({ number: 147, summary: 'Times are wrong.', reporter: 'Jean' });
+    for (const bad of [
+      { keys: [K], patch: { title: 'hacked' } }, { keys: [K], patch: { summary: 5 } }, { keys: [K], patch: { summary: 'x'.repeat(501) } },
+      { keys: [K], patch: {} }, { keys: [], patch: { reporter: 'x' } }, { keys: [K], patch: { deadline: '2027-02-30' } },
+      { keys: [K], patch: { deadline: 'tomorrow' } }, { keys: [K], patch: { reporter: 'x' }, extra: 1 }, [],
+    ]) {
+      expect((await send('/api/items', bad)).status, JSON.stringify(bad)).toBe(400);
     }
-    expect((await call(studio.port, { method: 'POST', path: '/api/items/999', headers: post(), body: '{}' })).status).toBe(404);
-    expect((await call(studio.port, { method: 'POST', path: '/api/items/147', headers: post(), body: 'x'.repeat(70_000) })).status).toBe(413);
+    expect((await send('/api/items', { keys: ['acme/booking-app#999'], patch: { reporter: 'x' } })).status).toBe(404);
+    expect((await call(studio.port, { method: 'POST', path: '/api/items', headers: post(), body: 'x'.repeat(300_000) })).status).toBe(413);
+  });
+  it('sets a reporter and a deadline on many rows at once, and only those', async () => {
+    const all = (await send('/api/items', { keys: ['acme/booking-app#160', 'acme/booking-app#152'], patch: { reporter: 'Acme Ltd', deadline: '2027-01-31' }, useForNewIssues: true }));
+    expect(all.status).toBe(200);
+    const snap = JSON.parse(all.body);
+    expect(row(snap, 'acme/booking-app#160')).toMatchObject({ reporter: 'Acme Ltd', deadline: '2027-01-31', deadlineFromGitHub: false });
+    expect(row(snap, 'acme/booking-app#142').reporter).toBe('');
+    expect(snap.setup.newIssueReporter).toBe('Acme Ltd');
+    expect((await files.readConfig())!.newIssueReporter).toBe('Acme Ltd');
+    // A summary is per row: bulk edits refuse it.
+    expect((await send('/api/items', { keys: ['acme/booking-app#160', 'acme/booking-app#152'], patch: { summary: 'same' } })).status).toBe(400);
+    expect((await send('/api/items', { keys: [K], patch: { notes: 'x' }, useForNewIssues: true })).status).toBe(400);
+  });
+  it("GitHub's deadline wins over a typed one", async () => {
+    const snap = JSON.parse((await send('/api/items', { keys: [K], patch: { deadline: '2030-01-01' } })).body);
+    expect(row(snap)).toMatchObject({ deadline: '2026-12-24', deadlineFromGitHub: true });
   });
   it('sets and clears a manual override', async () => {
-    const set = await call(studio.port, { method: 'POST', path: '/api/items/147/override', headers: post(), body: JSON.stringify({ status: 'delayed', note: 'waiting on client' }) });
-    expect(JSON.parse(set.body).override).toEqual({ status: 'delayed', note: 'waiting on client' });
-    expect((await call(studio.port, { method: 'POST', path: '/api/items/147/override', headers: post(), body: JSON.stringify({ status: 'nope', note: '' }) })).status).toBe(400);
-    const cleared = await call(studio.port, { method: 'POST', path: '/api/items/147/override', headers: post(), body: 'null' });
-    expect(JSON.parse(cleared.body).override).toBeNull();
+    const set = await send('/api/override', { key: K, override: { status: 'delayed', note: 'waiting on client' } });
+    expect(row(JSON.parse(set.body)).override).toEqual({ status: 'delayed', note: 'waiting on client' });
+    expect((await send('/api/override', { key: K, override: { status: 'nope', note: '' } })).status).toBe(400);
+    const cleared = await send('/api/override', { key: K, override: null });
+    expect(row(JSON.parse(cleared.body)).override).toBeNull();
   });
-  it('streams a sync and keeps human edits', async () => {
+  it('changes Setup: deadline source, status names, column names, title tags', async () => {
+    // Without GitHub's date, the row falls back to the deadline typed in Studio earlier.
+    let snap = JSON.parse((await send('/api/setup', { deadline: { kind: 'none' } })).body);
+    expect(row(snap)).toMatchObject({ deadline: '2030-01-01', deadlineFromGitHub: false });
+    expect(snap.setup.deadline.origin).toBe('user');
+    expect((await send('/api/setup', { deadline: { kind: 'field', id: 'F_unknown' } })).status).toBe(400);
+    snap = JSON.parse((await send('/api/setup', { deadline: null })).body); // back to detected
+    expect(row(snap).deadline).toBe('2026-12-24');
+
+    snap = JSON.parse((await send('/api/setup', { statuses: [{ id: 'done', label: 'Shipped', kind: 'done' }] })).body);
+    expect(snap.statuses.find((s: { id: string }) => s.id === 'done').label).toBe('Shipped');
+    for (const bad of [{ statuses: [{ id: 'nope', label: 'x', kind: 'done' }] }, { statuses: [{ id: 'done', label: '', kind: 'done' }] },
+      { statuses: [{ id: 'done', label: 'x', kind: 'finished' }] }, { columns: { title: 'x' } }, { stripTitlePrefix: 'yes' }, { other: 1 }]) {
+      expect((await send('/api/setup', bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+
+    await send('/api/setup', { columns: { reporter: 'Client', deadline: 'Due date' } });
+    const csv = await call(studio.port, { path: '/api/export/csv', headers: ok() });
+    expect(csv.body.split('\r\n')[0]).toBe('\uFEFF"Plain-language summary","Client","Status","Due date"');
+    expect(csv.body).toContain('"Shipped"');
+  });
+  it('streams a sync and keeps human edits and Setup choices', async () => {
     const res = await call(studio.port, { method: 'POST', path: '/api/sync', headers: post(), body: '{}' });
     expect(res.headers['content-type']).toContain('text/event-stream');
     expect(res.body).toContain('event: log');
     expect(res.body).toContain('5 issues read');
     const done = res.body.split('\n\n').find((e) => e.startsWith('event: done'))!;
     const snap = JSON.parse(done.slice(done.indexOf('data: ') + 6)).snapshot;
-    expect(snap.items.find((i: { number: number }) => i.number === 147).summary).toBe('Times are wrong.');
+    expect(row(snap).summary).toBe('Times are wrong.');
+    expect(snap.columns.reporter).toBe('Client');
+    expect(snap.statuses.find((s: { id: string }) => s.id === 'done').label).toBe('Shipped');
   });
   it('serves exports as attachments, with the cookie only', async () => {
     for (const kind of ['xlsx', 'csv', 'html']) {
       const res = await call(studio.port, { path: `/api/export/${kind}`, headers: ok() });
       expect(res.status, kind).toBe(200);
-      expect(String(res.headers['content-disposition'])).toMatch(new RegExp(`^attachment; filename="booking-app-progress-\\d{4}-\\d\\d-\\d\\d\\.${kind}"$`));
+      expect(String(res.headers['content-disposition'])).toMatch(new RegExp(`^attachment; filename="booking-progress-\\d{4}-\\d\\d-\\d\\d\\.${kind}"$`));
       expect((await call(studio.port, { path: `/api/export/${kind}`, headers: { host } })).status).toBe(401);
     }
     const html = await call(studio.port, { path: '/api/export/html', headers: ok() });
