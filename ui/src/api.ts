@@ -1,0 +1,54 @@
+// Studio API client. Same-origin only; state changes are JSON POSTs with the
+// X-Gloss header the server requires (S4). The session cookie is HttpOnly.
+import type { ApiItem, ApiSnapshot, HumanPatch, OverridePatch, SyncEvent } from '../../src/api-types';
+
+export const DEV = import.meta.env.DEV; // `npm run dev`: fixture data, no server
+
+async function post<T>(path: `/api/${string}`, body: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json', 'x-gloss': '1' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+export async function getSnapshot(): Promise<ApiSnapshot> {
+  const res = await fetch('/api/snapshot', { credentials: 'same-origin' });
+  if (res.status === 401) throw new Error('This Studio session has ended. Run gloss studio again and open the new link.');
+  if (!res.ok) throw new Error(`Could not load data (HTTP ${res.status})`);
+  return (await res.json()) as ApiSnapshot;
+}
+
+export const saveHuman = (n: number, patch: HumanPatch) => post<ApiItem>(`/api/items/${n}`, patch);
+export const saveOverride = (n: number, patch: OverridePatch) => post<ApiItem>(`/api/items/${n}/override`, patch);
+
+/** POST /api/sync streams server-sent events in the response body. */
+export async function runSync(onEvent: (e: SyncEvent) => void): Promise<void> {
+  const res = await fetch('/api/sync', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json', 'x-gloss': '1' },
+    body: '{}',
+  });
+  if (!res.ok || !res.body) {
+    const err = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+    throw new Error(err ?? `Sync failed (HTTP ${res.status})`);
+  }
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let end: number;
+    while ((end = buffer.indexOf('\n\n')) >= 0) {
+      const chunk = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const data = chunk.split('\n').find((l) => l.startsWith('data: '));
+      if (data) onEvent(JSON.parse(data.slice(6)) as SyncEvent);
+    }
+  }
+}

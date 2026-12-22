@@ -1,0 +1,67 @@
+{
+  "data": {
+    "repository": {
+      "issues": {
+        "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yOjU=" },
+        "nodes": [
+          {
+            "id": "I_kwDOA1", "number": 142, "title": "Fix double charge on payment retry", "body": "Seen twice this week.",
+            "state": "CLOSED", "stateReason": "COMPLETED", "url": "https://github.com/acme/booking-app/issues/142",
+            "createdAt": "2026-11-20T09:00:00Z", "closedAt": "2026-12-12T15:30:00Z",
+            "author": { "login": "dev" },
+            "labels": { "nodes": [{ "name": "feedback" }, { "name": "reporter:Amina K." }] },
+            "assignees": { "nodes": [{ "login": "dev" }] },
+            "closedByPullRequestsReferences": { "nodes": [{ "number": 151, "state": "MERGED", "isDraft": false, "mergedAt": "2026-12-12T15:29:00Z", "url": "https://github.com/acme/booking-app/pull/151" }] },
+            "projectItems": { "nodes": [{ "project": { "id": "PVT_main" }, "fieldValueByName": { "date": "2026-12-12" } }] }
+          },
+          {
+            "id": "I_kwDOA2", "number": 147, "title": "Calendar export has wrong timezone", "body": "",
+            "state": "OPEN", "stateReason": null, "url": "https://github.com/acme/booking-app/issues/147",
+            "createdAt": "2026-11-28T09:00:00Z", "closedAt": null,
+            "author": { "login": "client-bot" },
+            "labels": { "nodes": [{ "name": "reporter:Jean P." }] },
+            "assignees": { "nodes": [] },
+            "closedByPullRequestsReferences": { "nodes": [{ "number": 158, "state": "OPEN", "isDraft": false, "mergedAt": null, "url": "https://github.com/acme/booking-app/pull/158" }] },
+            "projectItems": { "nodes": [
+              { "project": { "id": "PVT_other" }, "fieldValueByName": { "date": "2026-01-01" } },
+              { "project": { "id": "PVT_main" }, "fieldValueByName": { "date": "2026-12-24" } }
+            ] }
+          },
+          {
+            "id": "I_kwDOA3", "number": 139, "title": "Search ignores accented letters", "body": "=HYPERLINK(\"http://x\")",
+            "state": "OPEN", "stateReason": null, "url": "https://github.com/acme/booking-app/issues/139",
+            "createdAt": "2026-11-10T09:00:00Z", "closedAt": null,
+            "author": null,
+            "labels": { "nodes": [] },
+            "assignees": { "nodes": [] },
+            "closedByPullRequestsReferences": { "nodes": [{ "number": 149, "state": "OPEN", "isDraft": true, "mergedAt": null, "url": "https://github.com/acme/booking-app/pull/149" }] },
+            "projectItems": { "nodes": [{ "project": { "id": "PVT_main" }, "fieldValueByName": { "date": "2026-12-10" } }] }
+          },
+          {
+            "id": "I_kwDOA4", "number": 152, "title": "Rename the Cancel button", "body": "",
+            "state": "CLOSED", "stateReason": "NOT_PLANNED", "url": "https://github.com/acme/booking-app/issues/152",
+            "createdAt": "2026-12-01T09:00:00Z", "closedAt": "2026-12-15T09:00:00Z",
+            "author": { "login": "dev" },
+            "labels": { "nodes": [] },
+            "assignees": { "nodes": [] },
+            "closedByPullRequestsReferences": { "nodes": [] },
+            "projectItems": { "nodes": [{ "project": { "id": "PVT_main" }, "fieldValueByName": null }] }
+          },
+          {
+            "id": "I_kwDOA5", "number": 160, "title": "Reopened: reminder emails", "body": "",
+            "state": "OPEN", "stateReason": "REOPENED", "url": "https://github.com/acme/booking-app/issues/160",
+            "createdAt": "2026-12-02T09:00:00Z", "closedAt": null,
+            "author": { "login": "dev" },
+            "labels": { "nodes": [] },
+            "assignees": { "nodes": [] },
+            "closedByPullRequestsReferences": { "nodes": [
+              { "number": 161, "state": "MERGED", "isDraft": false, "mergedAt": "2026-12-05T09:00:00Z", "url": "https://github.com/acme/booking-app/pull/161" },
+              { "number": 165, "state": "CLOSED", "isDraft": false, "mergedAt": null, "url": "https://github.com/acme/booking-app/pull/165" }
+            ] },
+            "projectItems": { "nodes": [] }
+          }
+        ]
+      }
+    }
+  }
+}
