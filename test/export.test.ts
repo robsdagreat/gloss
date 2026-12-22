@@ -214,3 +214,43 @@ describe('HTML report (S13)', () => {
     for (const tag of tags) expect(tag).not.toMatch(/https?:/);
   });
 });
+
+describe('export style (Preview page)', () => {
+  it('accepts only checked values', async () => {
+    const { parseStyle } = await import('../src/export-style.js');
+    expect(parseStyle({})).toEqual({ ok: true, style: { title: '', intro: '', accent: '#141413', font: 'sans', paper: 'warm' } });
+    expect(parseStyle({ title: ' Q4\n\tbooking ', accent: '#0f6b73' })).toMatchObject({ ok: true, style: { title: 'Q4 booking', accent: '#0F6B73' } });
+    for (const bad of [{ accent: 'red' }, { accent: '#123456;}body{x' }, { accent: '#12345' }, { font: 'comic' }, { paper: 'black' },
+      { title: 'x'.repeat(81) }, { intro: 'x'.repeat(301) }, { title: 3 }, { other: 1 }, null, [], 'serif']) {
+      expect(parseStyle(bad).ok, JSON.stringify(bad)).toBe(false);
+    }
+  });
+  it('styles the HTML report, escaped, with the CSP hash still matching', () => {
+    const html = toHtml({ ...snapshot, style: { title: '<script>alert(1)</script>', intro: '"><img src=x>', accent: '#5B3A8C', font: 'serif', paper: 'white' } });
+    expect(html).toContain('<h1>&lt;script&gt;alert(1)&lt;/script&gt;:<br>');
+    expect(html).toContain('<p class="lede">&quot;&gt;&lt;img src=x&gt;</p>');
+    expect(html).toContain('html,body{background:#FFFFFF}');
+    expect(html).toContain("font-family:Georgia,'Times New Roman',serif");
+    expect(html).not.toContain("font-family:'Inter'"); // Inter is not embedded when unused
+    const style = /<style>([\s\S]*?)<\/style>/.exec(html)![1]!;
+    const hash = createHash('sha256').update(style, 'utf8').digest('base64');
+    expect(html).toContain(`style-src 'sha256-${hash}'`);
+  });
+  it('a hand-edited style that fails the checks falls back to the default look', () => {
+    const html = toHtml({ ...snapshot, style: { title: '', intro: '', accent: 'red;}*{display:none', font: 'sans', paper: 'warm' } as never });
+    expect(html).not.toContain('display:none');
+    expect(html).toContain('h1,.num{color:#141413}');
+  });
+  it('fills the spreadsheet header with the accent and sets the font; the filter covers every column', () => {
+    const plain = toXlsx(snapshot);
+    expect(unzipEntry(plain, 'xl/styles.xml')).toContain('<name val="Calibri"/>');
+    expect(unzipEntry(plain, 'xl/styles.xml')).not.toMatch(/fontId="1" fillId="2"/);
+    const styled = toXlsx({ ...snapshot, style: { title: '', intro: '', accent: '#F6E4DA', font: 'mono', paper: 'warm' } });
+    const styles = unzipEntry(styled, 'xl/styles.xml');
+    expect(styles).toContain('<fgColor rgb="FFF6E4DA"/>');
+    expect(styles).toContain('<color rgb="FF141413"/>'); // dark ink on a light accent
+    expect(styles).toContain('<name val="Consolas"/>');
+    expect(styles).toMatch(/fontId="1" fillId="2"/);
+    expect(unzipEntry(styled, 'xl/workbook.xml')).toContain('Progress!$A$1:$E$1'); // five columns with notes
+  });
+});

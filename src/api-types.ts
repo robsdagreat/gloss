@@ -1,5 +1,6 @@
 // Shapes the Studio API sends to the UI. Types only: the UI imports these with
 // `import type`, so no Node code reaches the browser bundle.
+import type { ExportStyle } from './export-style.js';
 import type { LinkedPR, StatusDef, StatusKind, StatusSource } from './status.js';
 import type { Available, Choice, ColumnLabels, DeadlineSource, ReporterSource } from './store.js';
 
@@ -49,6 +50,8 @@ export type ApiSnapshot = {
   items: ApiItem[]; // rows still on the sheet
   /** Set when an export covers only some issues, e.g. "Issues 23–30". */
   scope?: { label: string; slug: string };
+  /** How the exports look. */
+  style: ExportStyle;
 };
 
 export type HumanPatch = { summary?: string; reporter?: string; notes?: string; deadline?: string };
@@ -67,6 +70,8 @@ export type SetupPatch = {
   stripTitlePrefix?: boolean | null;
   columns?: Partial<ColumnLabels>;
   newIssueReporter?: string;
+  /** null goes back to Gloss's own look. */
+  exportStyle?: ExportStyle | null;
 };
 
 /** Events streamed by POST /api/sync (text/event-stream body). */

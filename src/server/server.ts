@@ -12,6 +12,8 @@ import {
 } from './guard.js';
 import type { StaticFile } from './static.js';
 import { buildExport, type ExportKind } from '../export/index.js';
+import { htmlReport } from '../export/html.js';
+import { styleFromQuery } from '../export-style.js';
 import { parseIssueRanges } from '../ranges.js';
 import { scopeSnapshot } from '../report-model.js';
 import { applySetup, HttpError, parseItemsPatch, parseOverride, toSnapshot } from './api.js';
@@ -215,6 +217,27 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
         'content-disposition': `attachment; filename="${out.filename}"`,
         // If the report were ever rendered on Studio's origin, sandbox it away from the session.
         ...(exp[1] === 'html' ? { 'content-security-policy': `sandbox; ${SECURITY_HEADERS['content-security-policy']}` } : {}),
+      });
+    }
+
+    // The HTML report as it would download, for the Preview page's frame. Read-only; the style in
+    // the query is only tried, never saved. Sandboxed (no scripts, its own origin), and only
+    // Studio itself may frame it.
+    if (path === '/api/preview/html') {
+      if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
+      let snap = await snapshot();
+      const issues = url.searchParams.get('issues');
+      if (issues) {
+        const parsed = parseIssueRanges(issues, snap.sheet.repos);
+        if (!parsed.ok) return json(res, 400, { error: parsed.error });
+        snap = scopeSnapshot(snap, parsed.ranges);
+      }
+      const style = styleFromQuery(url.searchParams);
+      if (!style.ok) return json(res, 400, { error: style.error });
+      const { html, csp } = htmlReport({ ...snap, style: style.style });
+      return send(res, 200, html, 'text/html; charset=utf-8', {
+        'content-security-policy': `sandbox; ${csp}; frame-ancestors 'self'`,
+        'x-frame-options': 'SAMEORIGIN',
       });
     }
 

@@ -21,12 +21,14 @@ type Props = {
   onEdit: (key: string, patch: HumanPatch) => void;
   onBulk: (keys: string[], patch: HumanPatch, useForNewIssues: boolean) => Promise<boolean>;
   onOverride: (key: string, override: { status: string; note: string } | null) => void;
+  /** The Issues box, shared with the Preview page. */
+  rangeText: string;
+  onRange: (text: string) => void;
 };
 
-export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBulk, onOverride }: Props) {
+export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBulk, onOverride, rangeText, onRange: setRangeText }: Props) {
   const [filter, setFilter] = useState<string>('all'); // 'all' or a status id
   const [query, setQuery] = useState('');
-  const [rangeText, setRangeText] = useState('');
   const [preview, setPreview] = useState(false);
   const [sort, setSort] = useState<Sort>({ key: 'number', dir: -1 });
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -191,6 +193,7 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBul
           <div class="eyebrow">Share</div>
           <h2 class="share-title" id="share-title">Send what people<br />can actually read.</h2>
           {ranges && <p class="lede">These exports cover <strong>{describeRanges(ranges)}</strong>: {scoped.items.length} {scoped.items.length === 1 ? 'row' : 'rows'}. Clear the Issues box to export everything.</p>}
+          <p class="why"><a href="#/preview">See how each one looks, and style them</a></p>
         </div>
         <ul class="share-list">
           <ExportRow kind="xlsx" query={exportQuery} name="Spreadsheet (.xlsx)" desc="Open in Excel or Google Sheets, edit, then share." onExport={onExport} />

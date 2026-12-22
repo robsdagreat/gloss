@@ -316,6 +316,36 @@ describe('API', () => {
     expect(bad.status).toBe(400);
     expect(JSON.parse(bad.body).error).toMatch(/backwards/);
   });
+  it('previews the HTML report sandboxed, framed only by Studio, with a style that is tried but not saved', async () => {
+    const q = new URLSearchParams({ title: '<b>Q4</b> booking', intro: 'Hello team', accent: '#234e8c', font: 'serif', paper: 'white', issues: '140-150' });
+    const res = await call(studio.port, { path: `/api/preview/html?${q}`, headers: ok() });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-disposition']).toBeUndefined();
+    const csp = String(res.headers['content-security-policy']);
+    expect(csp).toMatch(/^sandbox; default-src 'none'; style-src 'sha256-[^']+'/);
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(res.headers['x-frame-options']).toBe('SAMEORIGIN');
+    expect(res.body).toContain('&lt;b&gt;Q4&lt;/b&gt; booking');
+    expect(res.body).toContain('h1,.num{color:#234E8C}');
+    expect(res.body).toContain('Issues 140–150');
+    expect(JSON.parse((await call(studio.port, { path: '/api/snapshot', headers: ok() })).body).style).toEqual({ title: '', intro: '', accent: '#141413', font: 'sans', paper: 'warm' }); // not saved
+    for (const bad of ['accent=red', 'accent=%23123456%3Bx', 'font=comic', 'paper=black', `title=${'x'.repeat(81)}`, 'issues=30-1']) {
+      expect((await call(studio.port, { path: `/api/preview/html?${bad}`, headers: ok() })).status, bad).toBe(400);
+    }
+    expect((await call(studio.port, { path: '/api/preview/html', headers: { host } })).status).toBe(401);
+    expect((await call(studio.port, { method: 'POST', path: '/api/preview/html', headers: post(), body: '{}' })).status).toBe(405);
+  });
+  it('saves the export style, which every export then follows', async () => {
+    let snap = JSON.parse((await send('/api/setup', { exportStyle: { title: 'Booking', accent: '#1f5a3a', font: 'mono', paper: 'warm', intro: '' } })).body);
+    expect(snap.style).toEqual({ title: 'Booking', intro: '', accent: '#1F5A3A', font: 'mono', paper: 'warm' });
+    const html = await call(studio.port, { path: '/api/export/html', headers: ok() });
+    expect(html.body).toContain('h1,.num{color:#1F5A3A}');
+    for (const exportStyle of [{ accent: 'red' }, { font: 'x' }, { other: 1 }, 'serif', { title: 7 }]) {
+      expect((await send('/api/setup', { exportStyle })).status, JSON.stringify(exportStyle)).toBe(400);
+    }
+    snap = JSON.parse((await send('/api/setup', { exportStyle: null })).body);
+    expect(snap.style.accent).toBe('#141413');
+  });
   it('serves only allowlisted files', async () => {
     for (const path of ['/../package.json', '/%2e%2e/package.json', '/assets/../../package.json', '/etc/passwd']) {
       expect((await call(studio.port, { path, headers: ok() })).status, path).toBe(404);

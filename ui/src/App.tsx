@@ -3,20 +3,21 @@ import { devFixture, type ApiItem, type ApiSnapshot } from './data';
 import type { HumanPatch, SetupPatch } from '../../src/api-types';
 import { DEV, getSnapshot, runSync, saveItems, saveOverride, saveSetup } from './api';
 import { Studio } from './components/Studio';
-import { Report } from './components/Report';
+import { Preview } from './components/Preview';
 import { Setup } from './components/Setup';
 import { Import } from './components/Import';
 
-type Route = 'items' | 'report' | 'import' | 'setup';
+type Route = 'items' | 'preview' | 'import' | 'setup';
 
 function readRoute(): Route {
   const r = location.hash.replace(/^#\/?/, '');
-  return r === 'report' || r === 'setup' || r === 'import' ? r : 'items';
+  if (r === 'report') return 'preview'; // the old Report page's address
+  return r === 'preview' || r === 'setup' || r === 'import' ? r : 'items';
 }
 
 const NAV: { id: Route; label: string }[] = [
   { id: 'items', label: 'Items' },
-  { id: 'report', label: 'Report' },
+  { id: 'preview', label: 'Preview' },
   { id: 'import', label: 'Import' },
   { id: 'setup', label: 'Setup' },
 ];
@@ -28,6 +29,7 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [syncLog, setSyncLog] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [rangeText, setRangeText] = useState(''); // the Issues box, shared by Items and Preview
   const toastTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -42,7 +44,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.title = route === 'report' ? 'Gloss report' : 'Gloss Studio';
+    document.title = route === 'preview' ? 'Gloss preview' : 'Gloss Studio';
   }, [route]);
 
   const showToast = (msg: string) => {
@@ -88,10 +90,10 @@ export function App() {
   };
   const onOverride = (key: string, override: { status: string; note: string } | null) =>
     void change((d) => ({ ...d, items: d.items.map((i) => (i.key === key ? { ...i, override } : i)) }), () => saveOverride({ key, override }));
-  const onSetup = async (patch: SetupPatch) => {
+  const onSetup = async (patch: SetupPatch, saved = 'Saved. Every row now follows the new setup.') => {
     if (DEV) { showToast('Setup changes need the server: run gloss studio.'); return false; }
     const ok = await change((d) => d, () => saveSetup(patch));
-    if (ok) showToast('Saved. Every row now follows the new setup.');
+    if (ok) showToast(saved);
     return ok;
   };
 
@@ -157,11 +159,12 @@ export function App() {
       {data && route === 'items' && (
         <Studio
           data={data} syncing={syncing} syncLog={syncLog} onSync={sync}
-          onEdit={onEdit} onBulk={onBulk} onOverride={onOverride}
+          onEdit={onEdit} onBulk={onBulk} onOverride={onOverride} rangeText={rangeText} onRange={setRangeText}
           onExport={(kind) => showToast(DEV ? 'Exports need the server: run gloss studio.' : `Downloading the ${kind.toUpperCase()} export…`)}
         />
       )}
-      {data && route === 'report' && <Report data={data} />}
+      {data && route === 'preview' && <Preview data={data} rangeText={rangeText} onRange={setRangeText}
+        onSave={(patch) => onSetup(patch, patch.exportStyle === null ? "Back to Gloss's look." : 'Saved. Exports now use this style.')} />}
       {data && route === 'setup' && <Setup data={data} onSave={onSetup} />}
       {data && route === 'import' && (DEV
         ? <main class="frame"><section class="section hero"><div class="hero-text"><div class="eyebrow">Import</div><p class="lede">Import needs the server: run gloss studio.</p></div></section></main>

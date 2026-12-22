@@ -6,7 +6,7 @@ export type { ApiItem, ApiSnapshot, StatusDef, StatusKind };
 
 export {
   KIND_LABEL, KIND_ORDER, effectiveStatus, displayReporter, displaySummary, countByKind, countByStatus, statusDef, kindOf,
-  statusLabel, itemRef, shortDate, mediumDate, longDate, exportColumns, cellText, exportItems, reportGroups, reportMeta,
+  statusLabel, itemRef, shortDate, mediumDate, longDate, exportColumns, exportTable, cellText, exportItems, reportGroups, reportMeta,
   reportTiles, reportTitle,
 } from '../../src/report-model';
 
@@ -82,6 +82,7 @@ export const devFixture: ApiSnapshot = {
       statusFields: [{ id: 's1', name: 'Status', options: statuses.filter((s) => s.optionId).map((s) => ({ id: s.optionId!, name: s.label })) }],
     },
   },
+  style: { title: '', intro: '', accent: '#141413', font: 'sans', paper: 'warm' },
   tips: [
     'The board\'s "Status" field (Backlog, In progress, In review, Blocked, Done) is set on 8 issues, so its columns are the statuses.',
     'The Project\'s "Due" date is set on 6 issues.',

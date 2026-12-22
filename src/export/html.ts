@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import type { ApiSnapshot } from '../api-types.js';
 import { countByKind, kindOf, longDate, displaySummary, reportGroups, reportMeta, reportTiles, reportTitle, statusLabel } from '../report-model.js';
 import { escapeHtml as e } from './escape.js';
+import { DEFAULT_INTRO, DEFAULT_STYLE, fontOf, paperOf, parseStyle, type ExportStyle } from '../export-style.js';
 
 const require = createRequire(import.meta.url);
 
@@ -19,16 +20,31 @@ function fontFace(family: string, weight: number, file: string): string {
   }
 }
 
-let fontCss: string | null = null;
-function fonts(): string {
-  fontCss ??= [
+let interCss: string | null = null;
+let monoCss: string | null = null;
+/** Only the fonts the chosen style uses are embedded. */
+function fonts(style: ExportStyle): string {
+  monoCss ??= fontFace('JetBrains Mono', 400, '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2');
+  if (style.font !== 'sans') return monoCss;
+  interCss ??= [
     fontFace('Inter', 300, '@fontsource/inter/files/inter-latin-300-normal.woff2'),
     fontFace('Inter', 400, '@fontsource/inter/files/inter-latin-400-normal.woff2'),
     fontFace('Inter', 500, '@fontsource/inter/files/inter-latin-500-normal.woff2'),
-    fontFace('JetBrains Mono', 400, '@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2'),
   ].join('');
-  return fontCss;
+  return interCss + monoCss;
 }
+
+/** The chosen look, as CSS that comes after the base rules. Every value was checked by parseStyle. */
+function themeCss(style: ExportStyle): string {
+  const paper = paperOf(style.paper).color;
+  const accented = style.accent !== DEFAULT_STYLE.accent;
+  return `html,body{background:${paper}}body{font-family:${fontOf(style.font).css}}h1,.num{color:${style.accent}}`
+    + (accented ? `.head{box-shadow:inset 0 4px 0 ${style.accent}}` : '')
+    + (style.font === 'serif' ? 'h1{font-weight:400;letter-spacing:-0.01em}' : '')
+    + (style.font === 'mono' ? 'h1{font-size:36px;letter-spacing:-0.01em}' : '')
+    + '@media print{html,body{background:#fff}}';
+}
+
 
 const CSS = `*{box-sizing:border-box}html,body{margin:0;background:#F4F3EF}
 body{font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color:#141413;-webkit-font-smoothing:antialiased}
@@ -57,9 +73,16 @@ ul.last{padding-bottom:24px}ul.last li:last-child{border-bottom:0;padding-bottom
 @media print{body{background:#fff}.frame{border:0}}`;
 
 export function toHtml(snapshot: ApiSnapshot): string {
-  const style = fonts() + CSS;
+  return htmlReport(snapshot).html;
+}
+
+/** The report and its Content-Security-Policy (the style block's hash), for the preview's own header. */
+export function htmlReport(snapshot: ApiSnapshot): { html: string; csp: string } {
+  const look = (() => { const p = parseStyle(snapshot.style ?? DEFAULT_STYLE); return p.ok ? p.style : DEFAULT_STYLE; })();
+  const style = fonts(look) + CSS + themeCss(look);
   const hash = createHash('sha256').update(style, 'utf8').digest('base64');
   const csp = `default-src 'none'; style-src 'sha256-${hash}'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'`;
+  const title = look.title || reportTitle(snapshot);
   const t = countByKind(snapshot);
 
   const tiles = reportTiles(snapshot)
@@ -78,22 +101,22 @@ export function toHtml(snapshot: ApiSnapshot): string {
         return `<div class="glabel">${e(g.label)}</div><ul${gi === groups.length - 1 ? ' class="last"' : ''}>${items}</ul>`;
       }).join('');
 
-  return `<!doctype html>
+  const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>${e(reportTitle(snapshot))}: progress report</title>
+<title>${e(title)}: progress report</title>
 <style>${style}</style>
 </head>
 <body>
 <main class="page"><div class="frame">
 <header class="head">
 <div class="eyebrow">Progress report${snapshot.scope ? ` · ${e(snapshot.scope.label)}` : ''} · as of ${e(longDate(snapshot.today))}</div>
-<h1>${e(reportTitle(snapshot))}:<br>${t.done} of ${snapshot.items.length} requests done.</h1>
-<p class="lede">Every request below came from your feedback. Status updates automatically as fixes are completed.</p>
+<h1>${e(title)}:<br>${t.done} of ${snapshot.items.length} requests done.</h1>
+<p class="lede">${e(look.intro || DEFAULT_INTRO)}</p>
 </header>
 <section class="tiles">${tiles}</section>
 ${body}
@@ -102,4 +125,5 @@ ${body}
 </body>
 </html>
 `;
+  return { html, csp };
 }

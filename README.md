@@ -50,6 +50,10 @@ Exports (from Studio's Share list or `gloss export`) contain exactly the stakeho
 preview's columns: summary, reporter, status, deadline and notes, with your column names.
 Notes are yours to write in Studio, for what stakeholders should know ("waiting on the
 client's logo"); the column is left out of an export when no row has a note.
+Studio's **Preview** page shows each export as it will look, with your data, and lets
+you style them: the report's title and intro, an accent colour, the font and the paper.
+The HTML report and the spreadsheet both follow the saved style, from Studio and from
+`gloss export`.
 For a report on some issues only, give a range: `gloss export --issues 23-30` (or
 `23-30,35`; on a board with several repositories `backend#23-30`). In Studio, type it
 in the Issues box on Items: the table, the preview and the exports follow it, and

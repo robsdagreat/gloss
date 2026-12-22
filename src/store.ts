@@ -8,6 +8,7 @@ import { RULE_STATUSES, type IssueState, type StatusDef, type StatusSource } fro
 import { dataRoot, projectKey, repoKey } from './paths.js';
 import type { Detected } from './detect.js';
 import type { BoardValues } from './github/queries.js';
+import type { ExportStyle } from './export-style.js';
 
 export type RepoRef = { owner: string; name: string; id: string };
 
@@ -68,6 +69,7 @@ export type Config = {
   stripTitlePrefix: Choice<boolean>; // "[UI] Fix login" → "Fix login" when no summary is written
   columns: ColumnLabels;
   newIssueReporter: string; // filled in for issues that arrive in later syncs; '' for none
+  exportStyle?: ExportStyle; // how the exports look (Studio's Preview page); absent = the defaults
   available: Available;
   repos: string[]; // "owner/name" of every repository seen on this sheet
   detected: Detected | null; // the last proposal, for "reset to detected" and the tips

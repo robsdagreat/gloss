@@ -1,5 +1,6 @@
 // The Studio API's data side: the snapshot the UI shows, and strict parsing of
 // everything the UI sends. Every request body is treated as untrusted (S11).
+import { DEFAULT_STYLE, parseStyle } from '../export-style.js';
 import type { ApiItem, ApiSnapshot, HumanPatch, ItemsPatch, OverridePatch, SetupPatch } from '../api-types.js';
 import { stripPrefix } from '../detect.js';
 import { boardStatuses, KIND_ORDER, localToday, RULE_STATUSES, type StatusDef, type StatusKind, type StatusSource } from '../status.js';
@@ -56,6 +57,8 @@ export function toSnapshot(store: Store, config: Config, now: Date): ApiSnapshot
       available: config.available,
     },
     tips: config.detected?.tips ?? [],
+    // Checked again on the way out: the config file could have been edited by hand.
+    style: (() => { const p = config.exportStyle ? parseStyle(config.exportStyle) : null; return p?.ok ? p.style : DEFAULT_STYLE; })(),
     lastSync: store.lastSync,
     today,
     items,
@@ -164,7 +167,7 @@ function statusListFor(source: StatusSource, config: Config, previous: StatusDef
 /** Applies a Setup change. Each part set here is marked as the user's; `null` hands it back to detection. */
 export function applySetup(config: Config, body: unknown): { config: Config; reresolve: boolean } {
   if (!isRecord(body)) throw new HttpError(400, 'Expected an object');
-  only(body, ['deadline', 'statusSource', 'statuses', 'reporter', 'stripTitlePrefix', 'columns', 'newIssueReporter'] satisfies (keyof SetupPatch)[]);
+  only(body, ['deadline', 'statusSource', 'statuses', 'reporter', 'stripTitlePrefix', 'columns', 'newIssueReporter', 'exportStyle'] satisfies (keyof SetupPatch)[]);
   const d = config.detected;
   let next = { ...config };
   let reresolve = false;
@@ -219,6 +222,14 @@ export function applySetup(config: Config, body: unknown): { config: Config; rer
       columns[k as ColumnKey] = text(v, 'column name', LIMITS.label) || DEFAULT_COLUMNS[k as ColumnKey];
     }
     next.columns = columns;
+  }
+  if ('exportStyle' in body) {
+    if (body.exportStyle === null) delete next.exportStyle;
+    else {
+      const parsed = parseStyle(body.exportStyle);
+      if (!parsed.ok) throw new HttpError(400, parsed.error);
+      next.exportStyle = parsed.style;
+    }
   }
   if ('newIssueReporter' in body) next.newIssueReporter = text(body.newIssueReporter, 'newIssueReporter', LIMITS.reporter);
   next = { ...next };
