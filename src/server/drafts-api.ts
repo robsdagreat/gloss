@@ -54,7 +54,10 @@ export function toApiDraft(d: StoredDraft, repo: string | null, all: StoredDraft
 }
 
 export function toDraftsSnapshot(file: DraftsFile, config: Config): ApiDrafts {
-  return { repo: file.repo, repos: sheetRepos(config), command: publishCommand(config), drafts: file.drafts.map((d) => toApiDraft(d, file.repo, file.drafts)) };
+  return {
+    repo: file.repo, repos: sheetRepos(config), command: publishCommand(config),
+    board: config.project ? { title: config.project.title, on: file.board === true } : null,
+    drafts: file.drafts.map((d) => toApiDraft(d, file.repo, file.drafts)) };
 }
 
 export function toImportOptions(t: ImportTarget): ApiImportOptions {
@@ -146,11 +149,13 @@ export function parseRemove(body: unknown): string[] {
   return ids;
 }
 
-export function parseTarget(body: unknown, config: Config): string {
+export function parseTarget(body: unknown, config: Config): { repo: string; board?: boolean } {
   if (!isObject(body)) return bad('Expected an object');
-  onlyKeys(body, ['repo']);
+  onlyKeys(body, ['repo', 'board']);
+  if ('board' in body && typeof body.board !== 'boolean') bad('board must be true or false');
+  if (body.board === true && !config.project) bad('This sheet has no Project board');
   if (typeof body.repo !== 'string' || !REPO.test(body.repo)) bad('Invalid repository');
   const repo = sheetRepos(config).find((r) => r.toLowerCase() === (body.repo as string).toLowerCase());
   if (!repo) bad('That repository is not on this sheet');
-  return repo!;
+  return { repo: repo!, ...('board' in body ? { board: body.board as boolean } : {}) };
 }

@@ -145,13 +145,15 @@ export function createClient(token: string, fetchImpl: FetchLike = fetch): GitHu
 
 // ---- The one write (S15) -------------------------------------------------
 // `gloss import` creates issues. Nothing else in Gloss writes to GitHub, and
-// this writer cannot be handed a document: it sends one of the two fixed
+// this writer cannot be handed a document: it sends one of the three fixed
 // documents below, to the one repository it was made for.
 
 const CREATE_ISSUE = `mutation GlossCreateIssue($input: CreateIssueInput!) {
   createIssue(input: $input) { issue { id number url } }
 }`;
 const WHO_AM_I = 'query GlossWhoAmI { viewer { login } }';
+/** Read-only: can the write token add items to this board? Asked before anything is created. */
+const BOARD_ACCESS = 'query GlossBoardAccess($id: ID!) { node(id: $id) { ... on ProjectV2 { title viewerCanUpdate } } }';
 
 /** S15: a document is allowed to write only if it is exactly one createIssue and nothing else. */
 export function assertOnlyCreateIssue(document: string): DocumentNode {
@@ -185,6 +187,8 @@ export type NewIssue = {
   issueTypeId?: string | null;
   /** Makes it a sub-issue of this issue (an epic). */
   parentIssueId?: string | null;
+  /** Puts it on this Project board too. */
+  projectId?: string | null;
 };
 
 const NODE_ID = /^[A-Za-z0-9_=-]{1,100}$/;
@@ -194,6 +198,8 @@ export type IssueWriter = {
   /** The account the write token belongs to, and the token's scopes when GitHub reports them. */
   whoAmI(): Promise<{ login: string; scopes: Scopes }>;
   createIssue(issue: NewIssue): Promise<{ id: string; number: number; url: string }>;
+  /** Whether the write token can put issues on this board: null when it cannot even see it. */
+  boardAccess(projectId: string): Promise<{ title: string; canAdd: boolean } | null>;
 };
 
 /** A writer pinned to one repository. Its token is used for nothing else. */
@@ -206,12 +212,20 @@ export function createIssueWriter(token: string, repositoryId: string, fetchImpl
       const sent = await send<{ viewer: { login: string } }>(token, fetchImpl, WHO_AM_I, {});
       return { login: sent.data.viewer.login, scopes: sent.scopes };
     },
-    async createIssue({ title, body, labelIds = [], assigneeIds = [], milestoneId = null, issueTypeId = null, parentIssueId = null }) {
+    async boardAccess(projectId) {
+      if (!NODE_ID.test(projectId)) throw new GitHubError('Invalid board.', 'blocked');
+      assertReadOnly(BOARD_ACCESS);
+      const sent = await send<{ node: { title?: string; viewerCanUpdate?: boolean } | null }>(token, fetchImpl, BOARD_ACCESS, { id: projectId })
+        .catch((err) => { if (err instanceof GitHubError && (err.kind === 'not_found' || err.kind === 'scope')) return null; throw err; });
+      const node = sent?.data.node;
+      return node && typeof node.title === 'string' ? { title: node.title, canAdd: node.viewerCanUpdate === true } : null;
+    },
+    async createIssue({ title, body, labelIds = [], assigneeIds = [], milestoneId = null, issueTypeId = null, parentIssueId = null, projectId = null }) {
       if (typeof title !== 'string' || !title.trim() || title.length > ISSUE_LIMITS.title) throw new GitHubError(`An issue title must be 1 to ${ISSUE_LIMITS.title} characters.`, 'blocked');
       if (typeof body !== 'string' || body.length > ISSUE_LIMITS.body) throw new GitHubError(`An issue body must be at most ${ISSUE_LIMITS.body} characters.`, 'blocked');
       if (labelIds.length > ISSUE_LIMITS.labels || labelIds.some((id) => !NODE_ID.test(id))) throw new GitHubError('Invalid labels.', 'blocked');
       if (assigneeIds.length > ISSUE_LIMITS.assignees || assigneeIds.some((id) => !NODE_ID.test(id))) throw new GitHubError('Invalid assignees.', 'blocked');
-      for (const id of [milestoneId, issueTypeId, parentIssueId]) if (id !== null && !NODE_ID.test(id)) throw new GitHubError('Invalid milestone, issue type or parent issue.', 'blocked');
+      for (const id of [milestoneId, issueTypeId, parentIssueId, projectId]) if (id !== null && !NODE_ID.test(id)) throw new GitHubError('Invalid milestone, issue type, parent issue or board.', 'blocked');
       assertOnlyCreateIssue(CREATE_ISSUE);
       const input = {
         repositoryId, title, body,
@@ -220,6 +234,7 @@ export function createIssueWriter(token: string, repositoryId: string, fetchImpl
         ...(milestoneId ? { milestoneId } : {}),
         ...(issueTypeId ? { issueTypeId } : {}),
         ...(parentIssueId ? { parentIssueId } : {}),
+        ...(projectId ? { projectV2Ids: [projectId] } : {}),
       };
       try {
         const sent = await send<{ createIssue: { issue: { id: string; number: number; url: string } } }>(token, fetchImpl, CREATE_ISSUE, { input });

@@ -37,7 +37,7 @@ export function ancestors(file: DraftsFile, id: string): string[] | null {
   return chain;
 }
 
-export type DraftsFile = { version: 1; repo: string | null; drafts: StoredDraft[] };
+export type DraftsFile = { version: 1; repo: string | null; drafts: StoredDraft[]; /** Put them on the sheet's board too. */ board?: boolean };
 
 export const emptyDrafts = (repo: string | null): DraftsFile => ({ version: 1, repo, drafts: [] });
 

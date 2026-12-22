@@ -87,6 +87,13 @@ export function Import({ sheetName, onToast }: Props) {
               </select>
             ) : <span class="mono">{drafts.repo ?? 'no repository yet'}</span>}
           </label>
+          {drafts.board && drafts.repo && (
+            <label class="check">
+              <input type="checkbox" checked={drafts.board.on}
+                onChange={(e) => void run(() => setDraftTarget({ repo: drafts.repo!, board: e.currentTarget.checked }))} />
+              Also put them on the board "{drafts.board.title}"
+            </label>
+          )}
           {options && !options.isPrivate && <div class="warn-pill">Public repository: anyone can read these issues.</div>}
           {optionsError && <div class="why">{optionsError} Labels, people and milestones need it; drafts still work.</div>}
         </div>

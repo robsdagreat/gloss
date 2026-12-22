@@ -54,5 +54,7 @@ export const WRITE_TOKEN_HELP = [
   '  3. Permissions: Issues → "Read and write" (nothing else)',
   '  4. Run: read -rs GLOSS_GITHUB_WRITE_TOKEN && export GLOSS_GITHUB_WRITE_TOKEN',
   '     then paste the token and press Enter (this keeps it out of your shell history)',
+  '  To also put new issues on the Project board (--board): add Projects → "Read and write"',
+  '  under the board owner\'s permissions. Gloss checks this before creating anything.',
   'Or add --dry-run to preview the issues without creating them.',
 ].join('\n');

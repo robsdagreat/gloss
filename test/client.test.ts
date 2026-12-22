@@ -136,7 +136,23 @@ describe('the one write: createIssue only, one repository (S15)', () => {
     const sent = JSON.parse(String(init.body));
     expect(() => assertOnlyCreateIssue(sent.query)).not.toThrow();
     expect(sent.variables).toEqual({ input: { repositoryId: 'R_kgDOabc', title: 'Login fails', body: 'text', labelIds: ['LA_1'] } });
-    expect(Object.keys(writer).sort()).toEqual(['createIssue', 'repositoryId', 'whoAmI']); // no way to pass a document
+    expect(Object.keys(writer).sort()).toEqual(['boardAccess', 'createIssue', 'repositoryId', 'whoAmI']); // no way to pass a document
+  });
+  it('puts the issue on a board only when given one, and asks about the board read-only', async () => {
+    const fetchImpl = respond({ data: { createIssue: { issue: { number: 9, url: 'https://github.com/a/b/issues/9' } } } });
+    const writer = createIssueWriter(FAKE, 'R_1', fetchImpl);
+    await writer.createIssue({ title: 'x', body: '', projectId: 'PVT_1' });
+    const sent = JSON.parse(String((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(sent.variables.input).toEqual({ repositoryId: 'R_1', title: 'x', body: '', projectV2Ids: ['PVT_1'] });
+    await expect(writer.createIssue({ title: 'x', body: '', projectId: 'bad id' })).rejects.toThrow(GitHubError);
+
+    const ask = respond({ data: { node: { title: 'Roadmap', viewerCanUpdate: false } } });
+    expect(await createIssueWriter(FAKE, 'R_1', ask).boardAccess('PVT_1')).toEqual({ title: 'Roadmap', canAdd: false });
+    const q = JSON.parse(String((ask.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(q.query).toMatch(/^query GlossBoardAccess/);
+    expect(q.query).not.toMatch(/mutation/);
+    expect(await createIssueWriter(FAKE, 'R_1', respond({ data: { node: null } })).boardAccess('PVT_1')).toBeNull();
+    await expect(createIssueWriter(FAKE, 'R_1', ask).boardAccess('x"}')).rejects.toThrow(GitHubError);
   });
   it('sends assignees, milestone and issue type only when set, and checks their ids', async () => {
     const fetchImpl = respond({ data: { createIssue: { issue: { number: 8, url: 'https://github.com/a/b/issues/8' } } } });

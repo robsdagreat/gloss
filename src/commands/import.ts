@@ -27,6 +27,7 @@ export type ImportFlags = {
   yes?: boolean;
   drafts?: boolean;
   under?: string;
+  board?: boolean;
 };
 
 const MAX_INPUT = 1024 * 1024;
@@ -236,6 +237,13 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
     return;
   }
 
+  // The board: only when asked (--board, or "also on the board" in Studio).
+  const wantBoard = flags.drafts ? draftsFile?.board === true : flags.board === true;
+  const board = wantBoard ? sheet?.config.project ?? null : null;
+  if (wantBoard && !board) {
+    throw new UserError(sheet ? 'This sheet has no Project board. Pick one with gloss init, or leave out --board.' : `No Gloss sheet uses ${target.nameWithOwner}, so there is no board to put them on. Run gloss init first, or leave out --board.`);
+  }
+
   const fieldsOf = (id: string): string[] => {
     const item = batch.find((i) => i.id === id);
     const up = item?.parent;
@@ -255,6 +263,7 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
   const notes = [
     skippedNote,
     already.length ? `Already on GitHub from an earlier import: ${already.map((i) => `#${target.imported.get(i.draft.marker)!.number}`).join(', ')}.` : null,
+    board ? `Each also goes on the board "${board.title}".` : null,
     fresh.length > batch.length ? `${fresh.length - batch.length} more wait for the next run (at most ${max} at a time; --max changes it).` : null,
     !flags.drafts && !flags.keepMentions && items.some((i) => /`@/.test(i.draft.body)) ? '@names are shown as code, so nobody gets notified. --keep-mentions keeps them live.' : null,
   ].filter(Boolean);
@@ -275,6 +284,12 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
   const writer = createIssueWriter(writeToken, target.id);
   const who = await writer.whoAmI();
   if (who.scopes.kind === 'classic') p.log.warn(checkWriteScopes(who.scopes));
+  if (board) {
+    const access = await writer.boardAccess(board.id);
+    if (!access?.canAdd) {
+      throw new UserError(`Nothing was created. The write token cannot add to the board "${board.title}". Give it Projects → "Read and write" for ${board.owner}, or leave out the board.`);
+    }
+  }
   if (writeToken === read.token) p.log.warn('GLOSS_GITHUB_WRITE_TOKEN is the same token Gloss reads with. Use a separate fine-grained token that can only write issues.');
 
   let chosen: PublishItem[];
@@ -317,6 +332,7 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
       const issue = await writer.createIssue({
         title: item.draft.title, body: item.draft.body,
         labelIds: item.labelIds, assigneeIds: item.assigneeIds, milestoneId: item.milestoneId, issueTypeId: item.issueTypeId, parentIssueId,
+        projectId: board?.id ?? null,
       });
       createdIds.set(item.id, issue.id);
       created.push({ item, number: issue.number, url: issue.url });

@@ -513,3 +513,4 @@ input.date-input:focus { background-color: var(--field-bg); border-color: var(--
 .epic-field { display: grid; gap: 10px; }
 .epic-pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: #e9e4f5; color: #4a3a7a; }
 select { padding-right: 34px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.import-target label.check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }

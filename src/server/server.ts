@@ -308,10 +308,10 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
       })));
     }
     if (path === '/api/drafts/target') {
-      const repo = parseTarget(await readJson(req), config);
+      const { repo, board } = parseTarget(await readJson(req), config);
       // Issue numbers belong to one repository: epics given by number are cleared when it changes.
       return json(res, 200, await editDrafts((file) => ({
-        ...file, repo,
+        ...file, repo, ...(board !== undefined ? { board } : {}),
         drafts: repo === file.repo ? file.drafts
           : file.drafts.map((d) => (d.parent?.kind === 'issue' && d.state !== 'published' ? { ...d, parent: null } : d)),
       })));

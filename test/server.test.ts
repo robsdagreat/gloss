@@ -391,6 +391,15 @@ describe('Import drafts (Studio prepares, the terminal publishes)', () => {
     expect((await send('/api/drafts/target', { repo: 'evil/elsewhere' })).status).toBe(400);
     expect((await send('/api/drafts/target', { repo: 'ACME/booking-app' })).status).toBe(200);
   });
+  it('puts new issues on the board only when switched on', async () => {
+    expect((await get('/api/drafts')).body.board).toEqual({ title: 'Booking', on: false });
+    const on = JSON.parse((await send('/api/drafts/target', { repo: 'acme/booking-app', board: true })).body);
+    expect(on.board).toEqual({ title: 'Booking', on: true });
+    expect((await files.readDrafts())!.board).toBe(true);
+    expect((await send('/api/drafts/target', { repo: 'acme/booking-app', board: 'yes' })).status).toBe(400);
+    const off = JSON.parse((await send('/api/drafts/target', { repo: 'acme/booking-app', board: false })).body);
+    expect(off.board.on).toBe(false);
+  });
   it('cannot edit a published draft, and discards on request', async () => {
     const file = (await files.readDrafts())!;
     const { published } = await import('../src/import/stored.js');

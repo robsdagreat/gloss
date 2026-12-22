@@ -14,6 +14,7 @@ import { detected, repoConfig } from './helpers.js';
 type Sent = { op: string; variables: Record<string, unknown> };
 
 /** Answers each GraphQL operation by name, and remembers what was created. */
+let boardWritable = true;
 function fakeGitHub() {
   const sent: Sent[] = [];
   const issues: { number: number; url: string; body: string; title: string; labels: string[] }[] = [];
@@ -34,6 +35,12 @@ function fakeGitHub() {
         } });
       case 'GlossWhoAmI':
         return ok({ viewer: { login: 'amina' } });
+      case 'Fields':
+        return ok({ node: { fields: { nodes: [] } } });
+      case 'ProjectItems': // the board, as it would be after the import put the issues on it
+        return ok({ node: { items: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } });
+      case 'GlossBoardAccess':
+        return ok({ node: variables.id === 'PVT_main' ? { title: 'Booking', viewerCanUpdate: boardWritable } : null });
       case 'GlossCreateIssue': {
         const input = variables.input as { title: string; body: string; labelIds?: string[] };
         const number = 100 + issues.length;
@@ -172,6 +179,35 @@ describe('epics and sub-issues', () => {
     await importCommand(path, { repo: 'acme/booking-app', yes: true, under: '#7' });
     expect(gh.created().map((m) => m.parentIssueId)).toEqual(['I_7', 'I_7']);
     await expect(importCommand(path, { repo: 'acme/booking-app', yes: true, under: 'soon' })).rejects.toThrow(/issue number/);
+  });
+});
+
+describe('putting new issues on the board', () => {
+  beforeEach(() => files.writeConfig(repoConfig({ reporter: detected({ kind: 'label', prefix: 'reporter:' }) })));
+  it('only when asked, and only after checking the write token can', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gloss-board-'));
+    const path = join(dir, 'notes.txt');
+    await writeFile(path, 'The calendar skips March on the booking page');
+    await importCommand(path, { repo: 'acme/booking-app', yes: true });
+    expect(gh.created()[0]!.projectV2Ids).toBeUndefined(); // not asked
+
+    await writeFile(path, 'Export fails on Safari every single time');
+    await importCommand(path, { repo: 'acme/booking-app', yes: true, board: true });
+    expect(gh.created()[1]!.projectV2Ids).toEqual(['PVT_main']);
+
+    boardWritable = false;
+    try {
+      await writeFile(path, 'The booking page loses the chosen date');
+      await expect(importCommand(path, { repo: 'acme/booking-app', yes: true, board: true })).rejects.toThrow(/cannot add to the board "Booking"/);
+      expect(gh.created()).toHaveLength(2);
+    } finally { boardWritable = true; }
+  });
+
+  it('follows the Studio choice for drafts', async () => {
+    const { file } = addDrafts(emptyDrafts('acme/booking-app'), 'The calendar skips March on the page', { single: true, reporter: null }, new Date(), () => 'c'.repeat(16));
+    await files.writeDrafts({ ...file, board: true, drafts: [{ ...file.drafts[0]!, state: 'ready' }] });
+    await importCommand(undefined, { drafts: true, repo: 'acme/booking-app', yes: true });
+    expect(gh.created()[0]!.projectV2Ids).toEqual(['PVT_main']);
   });
 });
 

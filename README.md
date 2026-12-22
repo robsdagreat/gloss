@@ -61,7 +61,8 @@ reporter is credited in the issue and filled in on your sheet. `@names` are show
 as code so nobody is pinged (`--keep-mentions` to keep them), contact details are
 flagged, and running the same import again creates nothing new (Gloss checks the
 repository's 100 most recent issues for earlier imports). `--dry-run` previews
-without any write token. `--under 42` makes every new issue a sub-issue of issue #42.
+without any write token. `--under 42` makes every new issue a sub-issue of issue #42, and `--board` also puts
+them on the sheet's Project board (Studio's Import page has the same switch).
 
 **Or prepare them in Studio.** Studio's **Import** page takes one message at a
 time, a whole pasted chat, or a text file (choose one or drop it in). Each draft can
@@ -76,7 +77,9 @@ until published or discarded; once published, only their title and link are kept
 
 This is the only command that writes to GitHub, and it needs its own token in
 `GLOSS_GITHUB_WRITE_TOKEN`: a fine-grained token with Issues "Read and write" on only
-the repositories you import into. Gloss never uses your `gh` login to write.
+the repositories you import into. Gloss never uses your `gh` login to write. Putting
+issues on the board also needs Projects "Read and write" for the board's owner; Gloss
+checks that with a read-only question before creating anything.
 
 Non-interactive setup: `init --yes [--repo owner/name] [--project N|<link>|none]
 [--sheet board|repo] [--label L | --milestone N] [--deadline <field>|milestone|iteration|none]

@@ -114,6 +114,8 @@ export type ApiDrafts = {
   repos: string[];
   /** The terminal command that publishes the ready drafts. */
   command: string;
+  /** The sheet's Project board, and whether new issues also go on it. */
+  board: { title: string; on: boolean } | null;
   drafts: ApiDraft[];
   /** Only in the answer to an add. */
   added?: number;
@@ -144,4 +146,4 @@ export type DraftPatch = Partial<{
 }>;
 export type DraftsUpdate = { id: string; patch: DraftPatch };
 export type DraftsRemove = { ids: string[] };
-export type DraftsTarget = { repo: string };
+export type DraftsTarget = { repo: string; board?: boolean };
