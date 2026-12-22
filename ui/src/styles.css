@@ -427,7 +427,7 @@ input.search { border-radius: 999px; min-width: 180px; width: 220px; padding-lef
   border-color: var(--prog-fg); box-shadow: var(--focus-ring);
 }
 .cell-edit { border-radius: var(--radius-small); transition: box-shadow var(--ease); }
-.cell-edit:hover { box-shadow: 0 0 0 6px var(--paper), 0 0 0 7px var(--field-border); }
+.cell-edit:hover { outline: 1px solid var(--field-border-hover); outline-offset: 5px; }
 input.date-input { min-height: 30px; padding: 3px 8px; font-size: 13px; max-width: 150px; border-color: transparent; box-shadow: none; background-color: transparent; }
 input.date-input:hover { border-color: var(--field-border); background-color: var(--field-bg); }
 input.date-input:focus { background-color: var(--field-bg); border-color: var(--prog-fg); box-shadow: var(--focus-ring); }
@@ -479,3 +479,33 @@ input.date-input:focus { background-color: var(--field-bg); border-color: var(--
 
 .group-label a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--rule); }
 .group-label a:hover { text-decoration-color: var(--ink); }
+
+/* ---- Column shades: each column its own soft tint, by who owns it --------- */
+/* From GitHub: cool greys and blues. You edit: warm creams. Deadline: sand,  */
+/* since you type it when GitHub has none. Headers are a step deeper.         */
+:root {
+  --c-ref: #eef0f1;
+  --c-title: #f1f2f4;
+  --c-status: #edf1f5;
+  --c-pr: #eff0f4;
+  --c-summary: #fdfbf3;
+  --c-reporter: #fbf6eb;
+  --c-deadline: #f8f1e9;
+}
+.t :is(td, th).c-ref { background-color: var(--c-ref); }
+.t :is(td, th).c-title { background-color: var(--c-title); }
+.t :is(td, th).c-status { background-color: var(--c-status); }
+.t :is(td, th).c-pr { background-color: var(--c-pr); }
+.t :is(td, th).c-summary { background-color: var(--c-summary); }
+.t :is(td, th).c-reporter { background-color: var(--c-reporter); }
+.t :is(td, th).c-deadline { background-color: var(--c-deadline); }
+.t thead th:is(.c-ref, .c-title, .c-status, .c-pr, .c-summary, .c-reporter, .c-deadline) {
+  background-image: linear-gradient(rgba(20, 20, 19, 0.035), rgba(20, 20, 19, 0.035));
+}
+/* The selection tint still shows on top of the column shades. */
+.t tr.selected td { background-image: linear-gradient(rgba(35, 78, 140, 0.11), rgba(35, 78, 140, 0.11)); background-blend-mode: normal; }
+.t tbody tr:hover td { background-image: linear-gradient(rgba(20, 20, 19, 0.025), rgba(20, 20, 19, 0.025)); }
+.t tbody tr.selected:hover td { background-image: linear-gradient(rgba(35, 78, 140, 0.14), rgba(35, 78, 140, 0.14)); }
+.swatch-key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; border: 1px solid rgba(20, 20, 19, 0.12); }
+.swatch-gh { background: var(--c-status); }
+.swatch-own { background: var(--c-reporter); }

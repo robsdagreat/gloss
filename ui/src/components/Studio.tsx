@@ -157,8 +157,8 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBul
           ))}
         </div>
         <div class="legend">
-          {!preview && <span><LockIcon />From GitHub</span>}
-          {!preview && <span><PencilIcon />You edit</span>}
+          {!preview && <span><i class="swatch-key swatch-gh" aria-hidden="true" /><LockIcon />From GitHub</span>}
+          {!preview && <span><i class="swatch-key swatch-own" aria-hidden="true" /><PencilIcon />You edit</span>}
           <button type="button" class="switch" role="switch" aria-checked={preview} onClick={() => setPreview(!preview)}>
             <span class="switch-track"><span class="switch-thumb" /></span>
             Stakeholder preview
@@ -274,19 +274,20 @@ function Th({ label, locked, cls = '', width, sortKey, sort, onSort }: ThProps) 
 function PreviewTable({ data, rows }: { data: ApiSnapshot; rows: ApiItem[] }) {
   const columns = exportColumns(data);
   const edge = (i: number) => (i === 0 ? 'first' : i === columns.length - 1 ? 'last' : '');
+  const cls = (key: string, i: number) => `${edge(i)} c-${key}`.trim();
   return (
     <div class="table-wrap">
       <table class="t t-preview">
         <caption class="sr-only">Export preview</caption>
         <thead>
-          <tr>{columns.map((c, i) => <th key={c.key} scope="col" class={edge(i)}>{c.header}</th>)}</tr>
+          <tr>{columns.map((c, i) => <th key={c.key} scope="col" class={cls(c.key, i)}>{c.header}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((item) => (
             <tr key={item.key}>
               {columns.map((c, i) => c.key === 'status'
-                ? <td key={c.key} class={edge(i)}><StatusBadge kind={kindOf(data, item)} label={statusLabel(data, item)} /></td>
-                : <td key={c.key} class={edge(i)}>{cellText(data, item, c.key)}</td>)}
+                ? <td key={c.key} class={cls(c.key, i)}><StatusBadge kind={kindOf(data, item)} label={statusLabel(data, item)} /></td>
+                : <td key={c.key} class={cls(c.key, i)}>{cellText(data, item, c.key)}</td>)}
             </tr>
           ))}
         </tbody>
@@ -319,13 +320,13 @@ function ItemsTable({ data, rows, sort, onSort, selected, onToggle, onToggleAll,
                 checked={all} ref={(el) => { if (el) el.indeterminate = some; }} onChange={onToggleAll}
               />
             </th>
-            <Th {...th} label="#" width="7%" locked sortKey="number" />
-            <Th {...th} label="Title" width="19%" locked />
-            <Th {...th} label={cols.summary} cls="own" width="25%" locked={false} />
-            <Th {...th} label={cols.reporter} cls="own" width="11%" locked={false} />
-            <Th {...th} label={cols.status} width="15%" locked sortKey="status" />
-            <Th {...th} label="Pull request" width="9%" locked />
-            <Th {...th} label={cols.deadline} cls="last" width="11%" sortKey="deadline" />
+            <Th {...th} label="#" cls="c-ref" width="7%" locked sortKey="number" />
+            <Th {...th} label="Title" cls="c-title" width="19%" locked />
+            <Th {...th} label={cols.summary} cls="own c-summary" width="25%" locked={false} />
+            <Th {...th} label={cols.reporter} cls="own c-reporter" width="11%" locked={false} />
+            <Th {...th} label={cols.status} cls="c-status" width="15%" locked sortKey="status" />
+            <Th {...th} label="Pull request" cls="c-pr" width="9%" locked />
+            <Th {...th} label={cols.deadline} cls="last c-deadline" width="11%" sortKey="deadline" />
           </tr>
         </thead>
         <tbody>
@@ -338,27 +339,27 @@ function ItemsTable({ data, rows, sort, onSort, selected, onToggle, onToggleAll,
                 <td class="first sel">
                   <input type="checkbox" aria-label={`Select ${ref}`} checked={selected.has(item.key)} onChange={() => onToggle(item.key)} />
                 </td>
-                <td class="mono ref">{ref}</td>
-                <td><a class="issue-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a></td>
-                <td class="own">
+                <td class="mono ref c-ref">{ref}</td>
+                <td class="c-title"><a class="issue-link" href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a></td>
+                <td class="own c-summary">
                   <EditableCell
                     label={`Summary for ${ref}`} value={item.summary} placeholder={item.displayTitle} maxLength={500}
                     onSave={(summary) => onEdit(item.key, { summary })}
                   />
                 </td>
-                <td class="own">
+                <td class="own c-reporter">
                   <EditableCell
                     label={`Reporter for ${ref}`} value={item.reporter}
                     placeholder={item.reporterFromGitHub ?? 'Add'} maxLength={120}
                     onSave={(reporter) => onEdit(item.key, { reporter })}
                   />
                 </td>
-                <td>
+                <td class="c-status">
                   <StatusBadge kind={kindOf(data, item)} label={statusLabel(data, item)} />
                   <OverrideControl data={data} item={item} onOverride={onOverride} />
                 </td>
-                <td class={`mono${item.prs.length ? '' : ' muted'}`}>{prLabel(item)}</td>
-                <td class={`last${late > 0 ? ' late' : ''}`}>
+                <td class={`mono c-pr${item.prs.length ? '' : ' muted'}`}>{prLabel(item)}</td>
+                <td class={`last c-deadline${late > 0 ? ' late' : ''}`}>
                   {item.deadlineFromGitHub ? (
                     <>
                       {shortDate(item.deadline!)}
