@@ -59,6 +59,15 @@ flagged, and running the same import again creates nothing new (Gloss checks the
 repository's 100 most recent issues for earlier imports). `--dry-run` previews
 without any write token.
 
+**Or prepare them in Studio.** Studio's **Import** page takes one message at a
+time, a whole pasted chat, or a text file (choose one or drop it in). Each draft can
+be edited there: title, words, reporter, labels, assignees, milestone and issue type,
+with a preview of exactly what GitHub will get. "Open on GitHub" hands a draft to
+GitHub's own form instead. Mark drafts "Ready", then publish them from the terminal
+with `gloss import --drafts`, which shows a final preview and asks before creating
+anything. Studio itself never creates issues. Drafts stay in the sheet's data folder
+until published or discarded; once published, only their title and link are kept.
+
 This is the only command that writes to GitHub, and it needs its own token in
 `GLOSS_GITHUB_WRITE_TOKEN`: a fine-grained token with Issues "Read and write" on only
 the repositories you import into. Gloss never uses your `gh` login to write.

@@ -64,10 +64,12 @@ program
   .option('--reporter <name>', 'who reported these, when the text does not say')
   .option('--keep-mentions', 'leave @names live, so GitHub notifies those people')
   .option('--max <n>', 'create at most this many issues (default 25, at most 100)')
+  .option('--drafts', "publish the drafts marked Ready in Studio's Import page")
   .option('--dry-run', 'preview the issues; needs no write token')
   .option('-y, --yes', 'create without questions (leaves out messages with contact details on public repos)')
   .addHelpText('after', `
 Reads the messages from [file], from a pipe, or from your $EDITOR when neither is given.
+With --drafts, publishes what you prepared in Studio (Import page) instead.
 Splits chat exports (WhatsApp, Slack, Teams copies) per message, lists per item and
 other text per paragraph. Creates issues only with GLOSS_GITHUB_WRITE_TOKEN: a
 fine-grained token with Issues "Read and write" on the chosen repositories alone.`)

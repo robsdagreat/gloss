@@ -13,6 +13,11 @@ import {
 import type { StaticFile } from './static.js';
 import { buildExport, type ExportKind } from '../export/index.js';
 import { applySetup, HttpError, parseItemsPatch, parseOverride, toSnapshot } from './api.js';
+import { randomBytes } from 'node:crypto';
+import type { ApiImportOptions } from '../api-types.js';
+import type { ImportTarget } from '../github/queries.js';
+import { addDrafts, emptyDrafts, type DraftsFile } from '../import/stored.js';
+import { applyDraftPatch, parseAdd, parseRemove, parseTarget, parseUpdate, sheetRepos, toDraftsSnapshot, toImportOptions } from './drafts-api.js';
 
 export { toSnapshot } from './api.js';
 
@@ -24,6 +29,8 @@ export type StudioDeps = {
   staticFiles: Map<string, StaticFile>;
   /** Reads the sheet from GitHub; outside the store lock. Throws with a user-facing message on failure. */
   read: (config: Config, onLog: (line: string) => void) => Promise<SheetRead>;
+  /** Reads a repository's labels, people, milestones and issue types for the Import page. Read token only. */
+  importTarget?: (repo: string) => Promise<ImportTarget>;
   now?: () => Date;
 };
 
@@ -100,6 +107,20 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
   let syncing = false;
 
   let config = deps.config;
+  const optionsCache = new Map<string, ApiImportOptions>();
+
+  const readDrafts = async (): Promise<DraftsFile> => {
+    const file = (await deps.files.readDrafts()) ?? emptyDrafts(null);
+    const repos = sheetRepos(config);
+    return file.repo && repos.includes(file.repo) ? file : { ...file, repo: repos[0] ?? null };
+  };
+  /** Changes the drafts under the lock, then answers with all of them. */
+  const editDrafts = (change: (file: DraftsFile) => DraftsFile | Promise<DraftsFile>, extra: Record<string, unknown> = {}) =>
+    lock(async () => {
+      const next = await change(await readDrafts());
+      await deps.files.writeDrafts(next);
+      return { ...toDraftsSnapshot(next, config), ...extra };
+    });
   const snapshot = () => lock(async () => toSnapshot(await deps.files.readStore(config), config, now()));
 
   /** Edits rows under the lock, then answers with the whole new snapshot. */
@@ -188,6 +209,26 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
       });
     }
 
+    if (path === '/api/drafts') {
+      if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
+      return json(res, 200, toDraftsSnapshot(await lock(readDrafts), config));
+    }
+    if (path === '/api/drafts/options') {
+      if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
+      const { repo } = await lock(readDrafts);
+      if (!repo) return json(res, 404, { error: 'This sheet has no repository yet. Run a sync first.' });
+      const cached = url.searchParams.get('refresh') ? undefined : optionsCache.get(repo);
+      if (cached) return json(res, 200, cached);
+      if (!deps.importTarget) return json(res, 503, { error: 'No GitHub login. Run `gh auth login`, then restart gloss studio.' });
+      try {
+        const options = toImportOptions(await deps.importTarget(repo));
+        optionsCache.set(repo, options);
+        return json(res, 200, options);
+      } catch (err) {
+        return json(res, 502, { error: (err as Error).message || 'Could not read the repository from GitHub' });
+      }
+    }
+
     // Everything else changes state.
     const mutation = checkMutation(method, req.headers, ctx);
     if (!mutation.ok) return json(res, mutation.status, { error: mutation.reason });
@@ -225,6 +266,34 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
         }
         return toSnapshot(store, config, now());
       }));
+    }
+    if (path === '/api/drafts/add') {
+      const add = parseAdd(await readJson(req));
+      let result: { added: number; skipped: { text: string; reason: string }[] } = { added: 0, skipped: [] };
+      const snap = await editDrafts((file) => {
+        const out = addDrafts(file, add.text, add, now(), () => randomBytes(8).toString('hex'));
+        result = { added: out.added, skipped: out.skipped.map((s) => ({ text: s.text.slice(0, 200), reason: s.reason })) };
+        return out.file;
+      });
+      return json(res, 200, { ...snap, ...result });
+    }
+    if (path === '/api/drafts/update') {
+      const { id, patch } = parseUpdate(await readJson(req));
+      return json(res, 200, await editDrafts((file) => {
+        const i = file.drafts.findIndex((d) => d.id === id);
+        if (i < 0) throw new HttpError(404, 'No such draft');
+        const drafts = [...file.drafts];
+        drafts[i] = applyDraftPatch(drafts[i]!, patch);
+        return { ...file, drafts };
+      }));
+    }
+    if (path === '/api/drafts/remove') {
+      const ids = new Set(parseRemove(await readJson(req)));
+      return json(res, 200, await editDrafts((file) => ({ ...file, drafts: file.drafts.filter((d) => !ids.has(d.id)) })));
+    }
+    if (path === '/api/drafts/target') {
+      const repo = parseTarget(await readJson(req), config);
+      return json(res, 200, await editDrafts((file) => ({ ...file, repo })));
     }
     return json(res, 404, { error: 'Not found' });
   }

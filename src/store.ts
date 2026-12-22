@@ -1,6 +1,7 @@
 // Config and local store: JSON files in the user data folder, written
 // atomically (temp file + rename) with owner-only permissions.
 import { mkdir, readFile, readdir, rename, writeFile, chmod } from 'node:fs/promises';
+import type { DraftsFile } from './import/stored.js';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { RULE_STATUSES, type IssueState, type StatusDef, type StatusSource } from './status.js';
@@ -226,6 +227,7 @@ export class SheetFiles {
 
   get configPath() { return join(this.dir, 'config.json'); }
   get storePath() { return join(this.dir, 'store.json'); }
+  get draftsPath() { return join(this.dir, 'drafts.json'); }
 
   async readConfig(): Promise<Config | null> {
     const raw = await readJson<Config | ConfigV1>(this.configPath);
@@ -244,6 +246,13 @@ export class SheetFiles {
     return store;
   }
   async writeStore(store: Store) { await ensureDir(this.dir); await writeJsonAtomic(this.storePath, store); }
+
+  /** Import drafts from Studio. Only reporters' words: removed once published or discarded. */
+  async readDrafts(): Promise<DraftsFile | null> {
+    const raw = await readJson<DraftsFile>(this.draftsPath);
+    return raw?.version === 1 && Array.isArray(raw.drafts) ? raw : null;
+  }
+  async writeDrafts(file: DraftsFile) { await ensureDir(this.dir); await writeJsonAtomic(this.draftsPath, file); }
 }
 
 /** Every sheet set up on this machine, for finding the one that covers a repository. */

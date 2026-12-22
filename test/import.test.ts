@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { IMPORT_MARKER } from '../src/github/queries.js';
 import { findContact, makeDrafts, makeTitle, markerOf, neutralizeMentions, splitPieces } from '../src/import/drafts.js';
+import { addDrafts, emptyDrafts, newIssueLink, published, resolveForPublish } from '../src/import/stored.js';
+import type { ImportTarget } from '../src/github/queries.js';
 
 describe('splitting', () => {
   it('reads a WhatsApp export (Android), one issue per message', () => {
@@ -101,5 +103,49 @@ describe('drafts', () => {
     expect(d.body.length).toBeLessThanOrEqual(60_000);
     expect(d.body).toContain('(Shortened');
     expect(d.body).toContain(`<!-- gloss-import:${d.marker} -->`);
+  });
+});
+
+describe('Studio drafts', () => {
+  let n = 0;
+  const id = () => (n++).toString(16).padStart(16, '0');
+  const now = new Date('2026-12-22T10:00:00Z');
+  const target: ImportTarget = {
+    id: 'R_1', nameWithOwner: 'acme/app', isPrivate: true, imported: new Map(),
+    labels: [{ id: 'LA_1', name: 'bug', color: 'd73a4a' }], assignees: [{ id: 'U_1', login: 'amina', name: null }],
+    milestones: [{ id: 'MI_1', number: 3, title: 'Sprint 3', dueOn: null }], issueTypes: [{ id: 'IT_1', name: 'Bug' }],
+  };
+
+  it('adds without repeating earlier drafts, up to the limit', () => {
+    let { file } = addDrafts(emptyDrafts('acme/app'), '- The calendar skips March\n- Export fails on Safari', { single: false, reporter: 'QA' }, now, id);
+    expect(file.drafts.map((d) => d.reporter)).toEqual(['QA', 'QA']);
+    const again = addDrafts(file, 'the calendar skips march', { single: true, reporter: null }, now, id);
+    expect(again.added).toBe(0);
+    expect(again.skipped[0]!.reason).toBe('repeated');
+    const many = Array.from({ length: 205 }, (_, i) => `- Problem number ${i} is here`).join('\n');
+    ({ file } = addDrafts(file, many, { single: false, reporter: null }, now, id));
+    expect(file.drafts).toHaveLength(200);
+  });
+  it('turns names into ids, and refuses names GitHub does not know', () => {
+    const { file } = addDrafts(emptyDrafts('acme/app'), '- The calendar skips March\n- Export fails on Safari', { single: false, reporter: null }, now, id);
+    file.drafts[0] = { ...file.drafts[0]!, state: 'ready', labels: ['BUG'], assignees: ['amina'], milestone: 3, issueType: 'bug' };
+    expect(resolveForPublish(file, target)).toMatchObject({ problems: [], items: [{ labelIds: ['LA_1'], assigneeIds: ['U_1'], milestoneId: 'MI_1', issueTypeId: 'IT_1' }] });
+    file.drafts[1] = { ...file.drafts[1]!, state: 'ready', labels: ['nope'], assignees: ['ghost'], milestone: 9, issueType: 'Epic' };
+    expect(resolveForPublish(file, target).problems).toHaveLength(4);
+  });
+  it('forgets the words once published', () => {
+    const { file } = addDrafts(emptyDrafts('acme/app'), 'Call me on +250 700 000 000, the export fails', { single: true, reporter: 'Eric' }, now, id);
+    const done = published(file.drafts[0]!, { number: 4, url: 'https://github.com/acme/app/issues/4' });
+    expect(JSON.stringify(done)).not.toMatch(/700|Eric|export fails/);
+    expect(done).toMatchObject({ state: 'published', issue: { number: 4 } });
+  });
+  it("fills GitHub's own form, or gives no link when too long", () => {
+    const { file } = addDrafts(emptyDrafts('acme/app'), 'The export fails on Safari', { single: true, reporter: null }, now, id);
+    const link = new URL(newIssueLink('acme/app', { ...file.drafts[0]!, labels: ['bug'] })!);
+    expect(link.origin + link.pathname).toBe('https://github.com/acme/app/issues/new');
+    expect(link.searchParams.get('title')).toBe('The export fails on Safari');
+    expect(link.searchParams.get('labels')).toBe('bug');
+    expect(newIssueLink('acme/app', { ...file.drafts[0]!, body: 'x '.repeat(5000) })).toBeNull();
+    expect(newIssueLink('evil.example/../x', file.drafts[0]!)).toBeNull();
   });
 });

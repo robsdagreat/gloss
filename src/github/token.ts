@@ -52,6 +52,7 @@ export const WRITE_TOKEN_HELP = [
   '  1. Open https://github.com/settings/personal-access-tokens/new',
   '  2. Repository access: "Only select repositories", and pick the repositories you import into',
   '  3. Permissions: Issues → "Read and write" (nothing else)',
-  '  4. Run: export GLOSS_GITHUB_WRITE_TOKEN=<the token>',
+  '  4. Run: read -rs GLOSS_GITHUB_WRITE_TOKEN && export GLOSS_GITHUB_WRITE_TOKEN',
+  '     then paste the token and press Enter (this keeps it out of your shell history)',
   'Or add --dry-run to preview the issues without creating them.',
 ].join('\n');

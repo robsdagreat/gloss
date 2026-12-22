@@ -5,17 +5,19 @@ import { DEV, getSnapshot, runSync, saveItems, saveOverride, saveSetup } from '.
 import { Studio } from './components/Studio';
 import { Report } from './components/Report';
 import { Setup } from './components/Setup';
+import { Import } from './components/Import';
 
-type Route = 'items' | 'report' | 'setup';
+type Route = 'items' | 'report' | 'import' | 'setup';
 
 function readRoute(): Route {
   const r = location.hash.replace(/^#\/?/, '');
-  return r === 'report' || r === 'setup' ? r : 'items';
+  return r === 'report' || r === 'setup' || r === 'import' ? r : 'items';
 }
 
 const NAV: { id: Route; label: string }[] = [
   { id: 'items', label: 'Items' },
   { id: 'report', label: 'Report' },
+  { id: 'import', label: 'Import' },
   { id: 'setup', label: 'Setup' },
 ];
 
@@ -161,6 +163,9 @@ export function App() {
       )}
       {data && route === 'report' && <Report data={data} />}
       {data && route === 'setup' && <Setup data={data} onSave={onSetup} />}
+      {data && route === 'import' && (DEV
+        ? <main class="frame"><section class="section hero"><div class="hero-text"><div class="eyebrow">Import</div><p class="lede">Import needs the server: run gloss studio.</p></div></section></main>
+        : <Import sheetName={data.sheet.name} onToast={showToast} />)}
 
       {toast && <div class="toast" role="status">{toast}</div>}
     </>

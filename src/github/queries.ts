@@ -307,7 +307,11 @@ export type ImportTarget = {
   id: string;
   nameWithOwner: string;
   isPrivate: boolean;
-  labels: { id: string; name: string }[];
+  labels: { id: string; name: string; color: string }[];
+  assignees: { id: string; login: string; name: string | null }[];
+  milestones: { id: string; number: number; title: string; dueOn: string | null }[];
+  /** Organization issue types (Bug, Feature, Epic…); empty when the owner has none. */
+  issueTypes: { id: string; name: string }[];
   /** Import markers found in the 100 most recent issues: marker → the issue that has it. */
   imported: Map<string, { number: number; url: string }>;
 };
@@ -319,14 +323,20 @@ export async function readImportTarget(client: GitHubClient, owner: string, name
   const data = await client.query<{
     repository: {
       id: string; nameWithOwner: string; isPrivate: boolean;
-      labels: { nodes: { id: string; name: string }[] };
+      labels: { nodes: ImportTarget['labels'] };
+      assignableUsers: { nodes: ImportTarget['assignees'] };
+      milestones: { nodes: ImportTarget['milestones'] };
+      issueTypes: { nodes: ImportTarget['issueTypes'] } | null;
       issues: { nodes: { number: number; url: string; body: string }[] };
     } | null;
   }>(
     `query ImportTarget($owner: String!, $name: String!) {
       repository(owner: $owner, name: $name) {
         id nameWithOwner isPrivate
-        labels(first: 100, orderBy: { field: NAME, direction: ASC }) { nodes { id name } }
+        labels(first: 100, orderBy: { field: NAME, direction: ASC }) { nodes { id name color } }
+        assignableUsers(first: 100) { nodes { id login name } }
+        milestones(first: 50, states: OPEN, orderBy: { field: DUE_DATE, direction: ASC }) { nodes { id number title dueOn } }
+        issueTypes(first: 25) { nodes { id name } }
         issues(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number url body } }
       }
     }`,
@@ -338,5 +348,9 @@ export async function readImportTarget(client: GitHubClient, owner: string, name
   for (const issue of repo.issues.nodes) {
     for (const m of issue.body.matchAll(IMPORT_MARKER)) imported.set(m[1]!, { number: issue.number, url: issue.url });
   }
-  return { id: repo.id, nameWithOwner: repo.nameWithOwner, isPrivate: repo.isPrivate, labels: repo.labels.nodes, imported };
+  return {
+    id: repo.id, nameWithOwner: repo.nameWithOwner, isPrivate: repo.isPrivate, imported,
+    labels: repo.labels.nodes, assignees: repo.assignableUsers.nodes, milestones: repo.milestones.nodes,
+    issueTypes: repo.issueTypes?.nodes ?? [],
+  };
 }

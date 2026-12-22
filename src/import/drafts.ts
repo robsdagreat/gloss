@@ -7,7 +7,7 @@ import { ISSUE_LIMITS } from '../github/client.js';
 
 export type Piece = { text: string; reporter: string | null; when: string | null };
 
-export type SkipReason = 'too short' | 'chat notice' | 'not a list item' | 'repeated';
+export type SkipReason = 'too short' | 'chat notice' | 'not a list item' | 'repeated' | 'too many drafts';
 export type Skipped = { text: string; reason: SkipReason };
 
 export type Draft = {
@@ -143,36 +143,69 @@ export function makeTitle(text: string): string {
 
 export type DraftOptions = { keepMentions?: boolean; reporter?: string | null };
 
-export function toDraft(piece: Piece, opts: DraftOptions = {}): Draft {
+/** A draft as people edit it, before Gloss adds its footer and safety changes. */
+export type Editable = {
+  title: string;
+  /** The words of the issue; starts as the message. */
+  body: string;
+  reporter: string | null;
+  when: string | null;
+  /** The original message: the marker and the preview come from it. */
+  text: string;
+  marker: string;
+  /** The chat named the sender by a phone number, which is never published. */
+  senderHidden: boolean;
+  keepMentions: boolean;
+};
+
+export function toEditable(piece: Piece, opts: DraftOptions = {}): Editable {
   // Chat exports name unsaved contacts by their phone number: that never goes out.
-  const senderContact = piece.reporter ? findContact(piece.reporter) : [];
-  const reporter = senderContact.length ? null : (piece.reporter ?? opts.reporter ?? null);
-  const credit = reporter ? escapeName(reporter) : senderContact.length ? 'a chat contact' : null;
+  const senderHidden = piece.reporter !== null && findContact(piece.reporter).length > 0;
+  return {
+    title: makeTitle(piece.text),
+    body: piece.text,
+    reporter: senderHidden ? null : (piece.reporter ?? opts.reporter ?? null),
+    when: piece.when,
+    text: piece.text,
+    marker: markerOf(piece.text),
+    senderHidden,
+    keepMentions: opts.keepMentions ?? false,
+  };
+}
+
+const SHORTENED = '\n\n(Shortened: the message was too long for one issue.)';
+
+/** The title and body exactly as GitHub will get them. */
+export function finalize(e: Editable): { title: string; body: string } {
   const safe = (t: string) => {
     const noMarkers = t.replace(/<!--/g, '&lt;!--'); // keeps our own marker the only one
-    return opts.keepMentions ? noMarkers : neutralizeMentions(noMarkers);
+    return e.keepMentions ? noMarkers : neutralizeMentions(noMarkers);
   };
-  const marker = markerOf(piece.text);
+  const credit = e.reporter ? escapeName(e.reporter) : e.senderHidden ? 'a chat contact' : null;
   const footer = [
     '---',
-    credit
-      ? `Reported by ${credit}${piece.when ? ` (message of ${piece.when})` : ''}. Imported with Gloss.`
-      : 'Imported with Gloss.',
+    credit ? `Reported by ${credit}${e.when ? ` (message of ${e.when})` : ''}. Imported with Gloss.` : 'Imported with Gloss.',
     '',
-    `<!-- gloss-import:${marker} -->`,
+    `<!-- gloss-import:${e.marker} -->`,
   ].join('\n');
-  const shortened = '\n\n(Shortened: the message was too long for one issue.)';
-  const room = ISSUE_LIMITS.body - footer.length - shortened.length - 2; // 2: the blank line before the footer
-  let words = safe(piece.text);
-  if (words.length > room) words = `${words.slice(0, room)}${shortened}`;
+  const room = ISSUE_LIMITS.body - footer.length - SHORTENED.length - 2; // 2: the blank line before the footer
+  let words = safe(e.body.trim());
+  if (words.length > room) words = `${words.slice(0, room)}${SHORTENED}`;
   return {
-    title: safe(makeTitle(piece.text)).slice(0, ISSUE_LIMITS.title),
-    body: `${words}\n\n${footer}`,
-    text: piece.text,
-    reporter,
-    marker,
-    contact: [...new Set([...findContact(piece.text), ...senderContact])],
+    title: safe(e.title.replace(/\s+/g, ' ').trim()).slice(0, ISSUE_LIMITS.title),
+    body: words ? `${words}\n\n${footer}` : footer,
   };
+}
+
+/** Contact details anywhere in what would be published. */
+export function contactOf(e: Editable): ('email' | 'phone')[] {
+  const found = findContact([e.title, e.body, e.reporter ?? ''].join('\n'));
+  return [...new Set([...found, ...(e.senderHidden ? (['phone'] as const) : [])])];
+}
+
+export function toDraft(piece: Piece, opts: DraftOptions = {}): Draft {
+  const e = toEditable(piece, opts);
+  return { ...finalize(e), text: e.text, reporter: e.reporter, marker: e.marker, contact: contactOf(e) };
 }
 
 export function makeDrafts(text: string, opts: DraftOptions = {}): { drafts: Draft[]; skipped: Skipped[] } {

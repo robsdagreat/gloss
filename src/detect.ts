@@ -60,7 +60,9 @@ function detectReporter(issues: RawIssue[]): Choice<ReporterSource> {
   return {
     value: { kind: 'manual' },
     origin: 'detected',
-    reason: authors.size <= 1
+    reason: issues.length === 0
+      ? 'There are no issues yet, so reporters are typed in Studio. Issues made with gloss import credit the person who sent the message.'
+      : authors.size <= 1
       ? 'Issues are opened by one person, so reporters are typed in Studio. Select several rows to set one reporter for all of them.'
       : `No reporter labels found. Type reporters in Studio, or use labels like "client:Acme" and Gloss reads them.`,
   };

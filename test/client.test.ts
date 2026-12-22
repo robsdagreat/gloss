@@ -138,6 +138,19 @@ describe('the one write: createIssue only, one repository (S15)', () => {
     expect(sent.variables).toEqual({ input: { repositoryId: 'R_kgDOabc', title: 'Login fails', body: 'text', labelIds: ['LA_1'] } });
     expect(Object.keys(writer).sort()).toEqual(['createIssue', 'repositoryId', 'whoAmI']); // no way to pass a document
   });
+  it('sends assignees, milestone and issue type only when set, and checks their ids', async () => {
+    const fetchImpl = respond({ data: { createIssue: { issue: { number: 8, url: 'https://github.com/a/b/issues/8' } } } });
+    const writer = createIssueWriter(FAKE, 'R_1', fetchImpl);
+    await writer.createIssue({ title: 'x', body: '', assigneeIds: ['U_1'], milestoneId: 'MI_3', issueTypeId: 'IT_bug' });
+    await writer.createIssue({ title: 'y', body: '' });
+    const inputs = fetchImpl.mock.calls.map((c) => JSON.parse(String((c as unknown as [string, RequestInit])[1].body)).variables.input);
+    expect(inputs[0]).toEqual({ repositoryId: 'R_1', title: 'x', body: '', assigneeIds: ['U_1'], milestoneId: 'MI_3', issueTypeId: 'IT_bug' });
+    expect(inputs[1]).toEqual({ repositoryId: 'R_1', title: 'y', body: '' });
+    for (const bad of [{ assigneeIds: ['bad id'] }, { assigneeIds: Array(11).fill('U') }, { milestoneId: 'x"}' }, { issueTypeId: '' }]) {
+      await expect(writer.createIssue({ title: 'x', body: '', ...bad })).rejects.toThrow(GitHubError);
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
   it('checks what it sends before sending', async () => {
     const fetchImpl = respond({ data: {} });
     const writer = createIssueWriter(FAKE, 'R_1', fetchImpl);

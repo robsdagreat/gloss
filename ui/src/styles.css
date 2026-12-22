@@ -344,3 +344,54 @@ a.export-row { color: inherit; text-decoration: none; }
 .status-table input, .status-table select { font: inherit; font-size: 13px; padding: 4px 6px; border: 1px solid var(--rule-soft); border-radius: 3px; background: #fff; }
 .setup-actions { display: flex; gap: 12px; align-items: center; }
 @media (max-width: 760px) { .setup-part { grid-template-columns: 1fr; gap: 12px; } }
+
+/* Import */
+.import-target { display: flex; flex-direction: column; gap: 8px; font-size: 14px; align-self: end; }
+.import-target select { font: inherit; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); }
+.warn-pill { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 3px; background: var(--late-bg); color: var(--late-fg); }
+.import-add { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 28px var(--gutter); }
+.import-box { display: flex; flex-direction: column; gap: 10px; }
+.import-box h2, .drafts-head h2 { font-size: 15px; font-weight: 500; margin: 0; }
+.import-box textarea, .draft textarea, .draft input[type='text'], .draft select {
+  font: inherit; font-size: 14px; color: inherit; width: 100%; padding: 8px 10px;
+  border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); resize: vertical;
+}
+.import-box textarea.dropping { border-color: var(--prog-fg); background: var(--prog-bg); }
+.import-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.import-row input[type='text'] { flex: 1; min-width: 180px; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); }
+.import-box .why { font-size: 12px; color: var(--ink-2); }
+.drafts-head { display: flex; justify-content: space-between; align-items: center; padding: 24px var(--gutter) 12px; }
+.drafts { list-style: none; margin: 0; padding: 0 var(--gutter) 32px; display: flex; flex-direction: column; gap: 16px; }
+.draft { border: 1px solid var(--rule-soft); border-radius: 6px; padding: 14px 16px; background: var(--ground); }
+.draft-ready { border-color: var(--done-fg); }
+.draft-outside { opacity: 0.7; }
+.draft-top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; font-size: 13px; }
+.draft-top .spacer, .publish-bar .spacer { flex: 1; }
+.draft-top .why { font-size: 12px; color: var(--ink-2); }
+.draft-grid { display: grid; grid-template-columns: 1fr 260px; gap: 20px; }
+.draft-words { display: flex; flex-direction: column; gap: 8px; }
+.draft .draft-title { font-weight: 500; font-size: 15px; }
+.draft-fields { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.draft-fields > label { display: flex; flex-direction: column; gap: 4px; }
+.draft-fields label.check, .picker-list label.check { flex-direction: row; display: flex; gap: 8px; align-items: center; }
+.draft-preview summary { font-size: 12px; color: var(--ink-2); cursor: pointer; }
+.draft-final-title { margin: 8px 0 4px; }
+.draft-final { white-space: pre-wrap; font-family: var(--mono); font-size: 12px; background: var(--paper); border: 1px solid var(--rule-soft); border-radius: 4px; padding: 10px; margin: 0; max-height: 240px; overflow: auto; }
+.picker-wrap { display: flex; flex-direction: column; gap: 4px; }
+.picker summary { list-style: none; padding: 7px 10px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker summary[aria-disabled='true'] { opacity: 0.55; cursor: default; }
+.picker-list { margin-top: 4px; max-height: 200px; overflow: auto; border: 1px solid var(--rule-soft); border-radius: 4px; padding: 6px 8px; background: var(--paper); display: flex; flex-direction: column; gap: 4px; }
+.swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.published { list-style: none; margin: 0; padding: 0 var(--gutter) 32px; font-size: 14px; display: flex; flex-direction: column; gap: 6px; }
+.published a { color: var(--prog-fg); }
+.link-btn.danger { color: var(--late-fg); }
+.publish-bar {
+  position: sticky; bottom: 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  padding: 14px var(--gutter); background: var(--ink); color: var(--ground); font-size: 14px;
+}
+.publish-bar code { background: #2a2a28; padding: 4px 8px; border-radius: 4px; }
+.publish-bar .btn { color: var(--ink); background: var(--ground); }
+.publish-bar .muted { color: #b9b7ae; font-size: 12px; }
+@media (max-width: 860px) {
+  .import-add, .draft-grid { grid-template-columns: 1fr; }
+}

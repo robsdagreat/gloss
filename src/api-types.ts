@@ -72,3 +72,67 @@ export type SyncEvent =
   | { type: 'log'; line: string }
   | { type: 'done'; snapshot: ApiSnapshot }
   | { type: 'error'; message: string };
+
+// ---- Import drafts (Studio's Import page) ---------------------------------
+// Studio only prepares drafts on this machine; `gloss import --drafts` publishes.
+
+export type ApiDraftState = 'draft' | 'ready' | 'outside' | 'published';
+
+export type ApiDraft = {
+  id: string;
+  state: ApiDraftState;
+  title: string;
+  body: string;
+  reporter: string | null;
+  when: string | null;
+  senderHidden: boolean;
+  keepMentions: boolean;
+  labels: string[];
+  assignees: string[];
+  milestone: number | null;
+  issueType: string | null;
+  issue: { number: number; url: string } | null;
+  /** Exactly what GitHub will get. */
+  final: { title: string; body: string };
+  contact: ('email' | 'phone')[];
+  /** The words @-mention someone (shown as code unless keepMentions). */
+  mentions: boolean;
+  /** GitHub's own new-issue form, filled in; null when too long for a link. */
+  githubLink: string | null;
+};
+
+export type ApiDrafts = {
+  repo: string | null;
+  repos: string[];
+  /** The terminal command that publishes the ready drafts. */
+  command: string;
+  drafts: ApiDraft[];
+  /** Only in the answer to an add. */
+  added?: number;
+  skipped?: { text: string; reason: string }[];
+};
+
+export type ApiImportOptions = {
+  repo: string;
+  isPrivate: boolean;
+  labels: { name: string; color: string }[];
+  assignees: { login: string; name: string | null }[];
+  milestones: { number: number; title: string; dueOn: string | null }[];
+  issueTypes: { name: string }[];
+};
+
+export type DraftsAdd = { text: string; single: boolean; reporter?: string };
+export type DraftPatch = Partial<{
+  title: string;
+  body: string;
+  reporter: string; // '' clears
+  labels: string[];
+  assignees: string[];
+  milestone: number | null;
+  issueType: string | null;
+  keepMentions: boolean;
+  state: 'draft' | 'ready' | 'outside';
+}>;
+export type DraftsUpdate = { id: string; patch: DraftPatch };
+export type DraftsRemove = { ids: string[] };
+export type DraftsTarget = { repo: string };

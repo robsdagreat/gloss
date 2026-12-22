@@ -4,6 +4,7 @@ import * as p from '@clack/prompts';
 import type { GitHubClient } from '../github/client.js';
 import { startStudio } from '../server/server.js';
 import { loadStatic } from '../server/static.js';
+import { readImportTarget } from '../github/queries.js';
 import { sheetName } from '../store.js';
 import { describeChanges } from '../sync.js';
 import { connect, explain, findSheet, readSheet, saveSync } from './common.js';
@@ -57,6 +58,13 @@ export async function studioCommand(opts: { repo?: string; project?: string; ope
     read: async (current, onLog) => {
       if (!client) throw new Error('No GitHub login. Run `gh auth login`, then restart gloss studio.');
       return readSheet(client, current, (n) => onLog(`${n} issues read`));
+    },
+    importTarget: async (repo) => {
+      if (!client) throw new Error('No GitHub login. Run `gh auth login`, then restart gloss studio.');
+      const [owner, name] = repo.split('/') as [string, string];
+      const target = await readImportTarget(client, owner, name);
+      if (!target) throw new Error(`${repo} was not found, or your token cannot see it.`);
+      return target;
     },
   });
 

@@ -7,12 +7,13 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as p from '@clack/prompts';
-import { checkWriteScopes, createClient, createIssueWriter, GitHubError } from '../github/client.js';
+import { checkWriteScopes, createClient, createIssueWriter, GitHubError, type GitHubClient } from '../github/client.js';
 import { readImportTarget, type ImportTarget } from '../github/queries.js';
 import { resolveToken, resolveWriteToken, tokenHelp, WRITE_TOKEN_HELP } from '../github/token.js';
 import { originUrl, parseGitHubRemote, parseRepoArg } from '../git.js';
 import { makeDrafts, type Draft, type Skipped } from '../import/drafts.js';
-import { itemKey } from '../store.js';
+import { published, resolveForPublish, type DraftsFile, type PublishItem } from '../import/stored.js';
+import { itemKey, type Config, type SheetFiles } from '../store.js';
 import { findSheet, runSync, UserError } from './common.js';
 
 export type ImportFlags = {
@@ -24,6 +25,7 @@ export type ImportFlags = {
   max?: string;
   dryRun?: boolean;
   yes?: boolean;
+  drafts?: boolean;
 };
 
 const MAX_INPUT = 1024 * 1024;
@@ -101,8 +103,8 @@ async function pickRepo(flags: ImportFlags, interactive: boolean): Promise<{ own
 
 const CONTACT_WORDS = { email: 'an email address', phone: 'a phone number' } as const;
 
-function describeDraft(d: Draft, n: number): string {
-  const extra = [d.reporter && `from ${d.reporter}`, ...d.contact.map((c) => `has ${CONTACT_WORDS[c]}`)].filter(Boolean);
+function describeDraft(d: Draft, n: number, more: string[] = []): string {
+  const extra = [d.reporter && `from ${d.reporter}`, ...more, ...d.contact.map((c) => `has ${CONTACT_WORDS[c]}`)].filter(Boolean);
   return `${n}. ${d.title}${extra.length ? `\n   ${extra.join(' · ')}` : ''}`;
 }
 
@@ -123,9 +125,12 @@ function labelIdsFor(draft: Draft, target: ImportTarget, fixed: string[], report
   return ids.slice(0, 10);
 }
 
+type Published = { item: PublishItem; number: number; url: string };
+
 export async function importCommand(file: string | undefined, flags: ImportFlags): Promise<void> {
-  p.intro('gloss import');
-  const { text, piped } = await readInput(file);
+  p.intro(flags.drafts ? 'gloss import --drafts' : 'gloss import');
+  if (flags.drafts && file) throw new UserError('Use either a file or --drafts, not both.');
+  const { text, piped } = flags.drafts ? { text: '', piped: false } : await readInput(file);
   const canAsk = !piped && process.stdin.isTTY === true;
   const interactive = canAsk && !flags.yes;
   // Creating without a yes typed in the terminal needs --yes, always.
@@ -136,44 +141,105 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
   const max = flags.max === undefined ? DEFAULT_MAX : Number(flags.max);
   if (!Number.isInteger(max) || max < 1 || max > HARD_MAX) throw new UserError(`--max takes a number from 1 to ${HARD_MAX}.`);
 
-  const repo = await pickRepo(flags, interactive);
   const read = await resolveToken();
   if (!read.ok) throw new UserError(tokenHelp(read.reason));
   const reader = createClient(read.token);
-  const target = await readImportTarget(reader, repo.owner, repo.name);
-  if (!target) throw new UserError(`${repo.owner}/${repo.name} was not found, or your token cannot see it.`);
 
-  const sheet = await findSheet({ repo: target.nameWithOwner, project: flags.project }).catch(() => null);
-  const reporterSource = sheet?.config.reporter.value;
-  const reporterPrefix = reporterSource?.kind === 'label' ? reporterSource.prefix : null;
+  // Where the issues go, and what to create.
+  let target: ImportTarget;
+  let items: PublishItem[];
+  let skippedNote: string | null = null;
+  let sheet: Awaited<ReturnType<typeof findSheet>> | null;
+  let draftsFile: DraftsFile | null = null;
 
-  const fixedLabels = (flags.label ?? []).map((name) => {
-    const label = target.labels.find((l) => l.name.toLowerCase() === name.toLowerCase());
-    if (!label) throw new UserError(`${target.nameWithOwner} has no label "${name}". Gloss does not create labels; add it on GitHub first.`);
-    return label.id;
-  });
+  if (flags.drafts) {
+    sheet = await findSheet({ repo: flags.repo, project: flags.project });
+    draftsFile = await sheet.files.readDrafts();
+    const ready = draftsFile?.drafts.filter((d) => d.state === 'ready') ?? [];
+    const outside = draftsFile?.drafts.filter((d) => d.state === 'outside') ?? [];
+    if (!draftsFile?.repo || (!ready.length && !outside.length)) {
+      p.outro('No drafts are ready. In Studio, open Import and mark the drafts you want as "Ready".');
+      return;
+    }
+    const [owner, name] = draftsFile.repo.split('/') as [string, string];
+    const found = await readImportTarget(reader, owner, name);
+    if (!found) throw new UserError(`${draftsFile.repo} was not found, or your token cannot see it.`);
+    target = found;
+    // Drafts handed to GitHub's own form: once their issue exists, their words leave the disk too.
+    const onGitHub = outside.flatMap((d) => (target.imported.has(d.marker) ? [{ id: d.id, ...target.imported.get(d.marker)! }] : []));
+    if (onGitHub.length) {
+      await markPublished(sheet.files, [], onGitHub);
+      p.log.info(`${onGitHub.length} ${onGitHub.length === 1 ? 'draft' : 'drafts'} you opened on GitHub now ${onGitHub.length === 1 ? 'shows' : 'show'} as published.`);
+    }
+    if (!ready.length) {
+      p.outro('No drafts are ready. In Studio, open Import and mark the drafts you want as "Ready".');
+      return;
+    }
+    const reporterSource = sheet.config.reporter.value;
+    const resolved = resolveForPublish(draftsFile, target, reporterSource.kind === 'label' ? reporterSource.prefix : null);
+    if (resolved.problems.length) {
+      throw new UserError(`Nothing was created. Fix these drafts in Studio first:\n${resolved.problems.map((x) => `  ${x}`).join('\n')}`);
+    }
+    items = resolved.items;
+  } else {
+    const repo = await pickRepo(flags, interactive);
+    const found = await readImportTarget(reader, repo.owner, repo.name);
+    if (!found) throw new UserError(`${repo.owner}/${repo.name} was not found, or your token cannot see it.`);
+    target = found;
+    sheet = await findSheet({ repo: target.nameWithOwner, project: flags.project }).catch(() => null);
+    const reporterSource = sheet?.config.reporter.value;
+    const reporterPrefix = reporterSource?.kind === 'label' ? reporterSource.prefix : null;
+    const fixedLabels = (flags.label ?? []).map((labelName) => {
+      const label = target.labels.find((l) => l.name.toLowerCase() === labelName.toLowerCase());
+      if (!label) throw new UserError(`${target.nameWithOwner} has no label "${labelName}". Gloss does not create labels; add it on GitHub first.`);
+      return label.id;
+    });
+    const { drafts, skipped } = makeDrafts(text, { keepMentions: flags.keepMentions, reporter: flags.reporter?.trim() || null });
+    skippedNote = describeSkipped(skipped);
+    items = drafts.map((draft) => ({
+      id: draft.marker, draft, labelIds: labelIdsFor(draft, target, fixedLabels, reporterPrefix), assigneeIds: [], milestoneId: null, issueTypeId: null,
+    }));
+  }
 
-  const { drafts, skipped } = makeDrafts(text, { keepMentions: flags.keepMentions, reporter: flags.reporter?.trim() || null });
-  const already = drafts.filter((d) => target.imported.has(d.marker));
-  const fresh = drafts.filter((d) => !target.imported.has(d.marker));
+  const already = items.filter((i) => target.imported.has(i.draft.marker));
+  const fresh = items.filter((i) => !target.imported.has(i.draft.marker));
   const batch = fresh.slice(0, max);
+  const afterwards = async (created: Published[]) => {
+    if (draftsFile && sheet) {
+      await markPublished(sheet.files, created.map((c) => ({ id: c.item.id, number: c.number, url: c.url })),
+        already.map((i) => ({ id: i.id, ...target.imported.get(i.draft.marker)! })));
+    }
+    if (sheet && created.length) await addToSheet(reader, sheet, target, created);
+  };
 
   if (!batch.length) {
-    const why = [describeSkipped(skipped), already.length && `${already.length} already imported.`].filter(Boolean).join(' ');
+    const why = [skippedNote, already.length && `${already.length} already imported.`].filter(Boolean).join(' ');
+    if (!flags.dryRun) await afterwards([]);
     p.outro(`Nothing to create.${why ? ` ${why}` : ''}`);
     return;
   }
 
-  p.note(batch.map((d, i) => describeDraft(d, i + 1)).join('\n'), `${batch.length} ${batch.length === 1 ? 'issue' : 'issues'} for ${target.nameWithOwner}`);
+  const fieldsOf = (id: string): string[] => {
+    const d = draftsFile?.drafts.find((x) => x.id === id);
+    if (!d) return [];
+    const milestone = d.milestone !== null ? target.milestones.find((m) => m.number === d.milestone)?.title : null;
+    return [
+      d.issueType && `type ${d.issueType}`,
+      d.labels.length && `labels ${d.labels.join(', ')}`,
+      d.assignees.length && `assigned to ${d.assignees.join(', ')}`,
+      milestone && `milestone ${milestone}`,
+    ].filter((x): x is string => Boolean(x));
+  };
+  p.note(batch.map((i, n) => describeDraft(i.draft, n + 1, fieldsOf(i.id))).join('\n'), `${batch.length} ${batch.length === 1 ? 'issue' : 'issues'} for ${target.nameWithOwner}`);
   const notes = [
-    describeSkipped(skipped),
-    already.length ? `Already on GitHub from an earlier import: ${already.map((d) => `#${target.imported.get(d.marker)!.number}`).join(', ')}.` : null,
+    skippedNote,
+    already.length ? `Already on GitHub from an earlier import: ${already.map((i) => `#${target.imported.get(i.draft.marker)!.number}`).join(', ')}.` : null,
     fresh.length > batch.length ? `${fresh.length - batch.length} more wait for the next run (at most ${max} at a time; --max changes it).` : null,
-    !flags.keepMentions && drafts.some((d) => /`@/.test(d.body)) ? '@names are shown as code, so nobody gets notified. --keep-mentions keeps them live.' : null,
+    !flags.drafts && !flags.keepMentions && items.some((i) => /`@/.test(i.draft.body)) ? '@names are shown as code, so nobody gets notified. --keep-mentions keeps them live.' : null,
   ].filter(Boolean);
   for (const note of notes) p.log.info(note!);
 
-  const exposed = new Set(target.isPrivate ? [] : batch.filter((d) => d.contact.length));
+  const exposed = new Set(target.isPrivate ? [] : batch.filter((i) => i.draft.contact.length));
   if (!target.isPrivate) {
     p.log.warn(`${target.nameWithOwner} is public: anyone on the internet can read these issues.${exposed.size ? ` ${exposed.size} contain contact details.` : ''}`);
   }
@@ -190,15 +256,15 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
   if (who.scopes.kind === 'classic') p.log.warn(checkWriteScopes(who.scopes));
   if (writeToken === read.token) p.log.warn('GLOSS_GITHUB_WRITE_TOKEN is the same token Gloss reads with. Use a separate fine-grained token that can only write issues.');
 
-  let chosen: Draft[];
+  let chosen: PublishItem[];
   if (interactive) {
     const picked = ask(await p.multiselect({
       message: `Which should become issues? (space to toggle)${exposed.size ? ' Ones with contact details start unticked.' : ''}`,
-      options: batch.map((d, i) => ({ value: i, label: d.title, hint: [d.reporter, ...d.contact.map((c) => CONTACT_WORDS[c])].filter(Boolean).join(' · ') || undefined })),
-      initialValues: batch.flatMap((d, i) => (exposed.has(d) ? [] : [i])),
+      options: batch.map((i, n) => ({ value: n, label: i.draft.title, hint: [i.draft.reporter, ...i.draft.contact.map((c) => CONTACT_WORDS[c])].filter(Boolean).join(' · ') || undefined })),
+      initialValues: batch.flatMap((i, n) => (exposed.has(i) ? [] : [n])),
       required: false,
     }));
-    chosen = picked.map((i) => batch[i]!);
+    chosen = picked.map((n) => batch[n]!);
     if (!chosen.length) { p.outro('Nothing selected: nothing was created.'); return; }
     const ok = ask(await p.confirm({
       message: `Create ${chosen.length} ${chosen.length === 1 ? 'issue' : 'issues'} in ${target.nameWithOwner} as ${who.login}? Gloss cannot delete them afterwards.`,
@@ -206,50 +272,68 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
     }));
     if (!ok) { p.outro('Nothing was created.'); return; }
   } else {
-    chosen = batch.filter((d) => !exposed.has(d));
+    chosen = batch.filter((i) => !exposed.has(i));
     if (exposed.size) p.log.warn(`Left out ${exposed.size} with contact details, because the repository is public. Run without --yes to choose them yourself.`);
     if (!chosen.length) { p.outro('Nothing was created.'); return; }
   }
 
-  const created: { draft: Draft; number: number; url: string }[] = [];
+  const created: Published[] = [];
   const spin = p.spinner();
   spin.start(`Creating issues in ${target.nameWithOwner}`);
   try {
-    for (const draft of chosen) {
+    for (const item of chosen) {
       if (created.length) await pause(PAUSE_MS);
-      const issue = await writer.createIssue({ title: draft.title, body: draft.body, labelIds: labelIdsFor(draft, target, fixedLabels, reporterPrefix) });
-      created.push({ draft, ...issue });
+      const issue = await writer.createIssue({
+        title: item.draft.title, body: item.draft.body,
+        labelIds: item.labelIds, assigneeIds: item.assigneeIds, milestoneId: item.milestoneId, issueTypeId: item.issueTypeId,
+      });
+      created.push({ item, ...issue });
       spin.message(`Created ${created.length} of ${chosen.length}`);
     }
     spin.stop(`Created ${created.length} ${created.length === 1 ? 'issue' : 'issues'}`);
   } catch (err) {
     spin.stop(`Stopped after ${created.length} of ${chosen.length}`);
+    await afterwards(created).catch(() => {}); // what was created is recorded either way
     if (created.length) p.log.info(created.map((c) => `#${c.number} ${c.url}`).join('\n'));
     if (err instanceof GitHubError && err.kind === 'rate_limit') {
       throw new UserError(`GitHub asked Gloss to slow down after ${created.length} ${created.length === 1 ? 'issue' : 'issues'}. Wait a few minutes and run the same import again: the ones already created are skipped.`);
     }
     throw err;
   }
-  p.log.success(created.map((c) => `#${c.number} ${c.draft.title}\n   ${c.url}`).join('\n'));
-
-  if (sheet) {
-    // Bring the new issues into the sheet, with the reporter the message came from.
-    const { config } = await runSync(reader, sheet.files, sheet.config);
-    const store = await sheet.files.readStore(config);
-    let filled = 0;
-    for (const c of created) {
-      const item = store.items[itemKey(target.nameWithOwner, c.number)];
-      // The sender wins over the "also for new issues" default on rows this import made.
-      if (item && c.draft.reporter && (!item.human.reporter || item.human.reporter === config.newIssueReporter)) {
-        item.human.reporter = c.draft.reporter;
-        filled++;
-      }
-    }
-    if (filled) await sheet.files.writeStore(store);
-    const onBoard = created.filter((c) => store.items[itemKey(target.nameWithOwner, c.number)]).length;
-    p.log.info(onBoard === created.length
-      ? `Added to your progress sheet${filled ? `, with ${filled} reporters filled in` : ''}.`
-      : `${created.length - onBoard} new issues are not on the sheet yet: add them to the Project board (or turn on its auto-add workflow), then run gloss sync.`);
-  }
+  p.log.success(created.map((c) => `#${c.number} ${c.item.draft.title}\n   ${c.url}`).join('\n'));
+  await afterwards(created);
   p.outro('Done.');
+}
+
+/** Published drafts keep only their title and link; their words leave the disk. */
+type Done = { id: string; number: number; url: string };
+
+async function markPublished(files: SheetFiles, created: Done[], earlier: Done[]) {
+  const done = new Map([...earlier, ...created].map((c) => [c.id, { number: c.number, url: c.url }]));
+  if (!done.size) return;
+  const file = await files.readDrafts();
+  if (!file) return;
+  await files.writeDrafts({ ...file, drafts: file.drafts.map((d) => (done.has(d.id) ? published(d, done.get(d.id)!) : d)) });
+  if (created.length) p.log.info('Studio shows these drafts as published, with their links.');
+}
+
+/** Brings the new issues into the sheet, with the reporter the message came from. */
+async function addToSheet(reader: GitHubClient, sheet: { files: SheetFiles; config: Config }, target: ImportTarget, created: Published[]) {
+  const { config } = await runSync(reader, sheet.files, sheet.config);
+  const store = await sheet.files.readStore(config);
+  let filled = 0;
+  for (const c of created) {
+    const item = store.items[itemKey(target.nameWithOwner, c.number)];
+    const reporter = c.item.draft.reporter;
+    // The sender wins over the "also for new issues" default on rows this import made.
+    if (item && reporter && (!item.human.reporter || item.human.reporter === config.newIssueReporter)) {
+      item.human.reporter = reporter;
+      filled++;
+    }
+  }
+  if (filled) await sheet.files.writeStore(store);
+  const onSheet = created.filter((c) => store.items[itemKey(target.nameWithOwner, c.number)]).length;
+  p.log.info(onSheet === created.length
+    ? `Added to your progress sheet${filled ? `, with ${filled} reporters filled in` : ''}.`
+    : `${created.length - onSheet} new issues are not on the sheet yet: add them to the Project board (or turn on its auto-add workflow), then run gloss sync.`);
 }

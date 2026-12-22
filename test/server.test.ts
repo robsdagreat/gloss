@@ -12,6 +12,7 @@ import { boardValues, normalizeIssue, type RepoIssuesPage } from '../src/github/
 import { NOTHING_AVAILABLE, SheetFiles } from '../src/store.js';
 import { saveSync, type SheetRead } from '../src/commands/common.js';
 import { repoConfig } from './helpers.js';
+import type { ImportTarget } from '../src/github/queries.js';
 
 type Res = { status: number; headers: Record<string, string | string[] | undefined>; body: string };
 
@@ -41,6 +42,13 @@ const issues = (page as unknown as { data: RepoIssuesPage }).data.repository!.is
 const read: SheetRead = { issues, skipped: { pullRequests: 0, drafts: 0, hidden: 0 }, available };
 const K = 'acme/booking-app#147';
 let files: SheetFiles;
+const TARGET: ImportTarget = {
+  id: 'R_1', nameWithOwner: 'acme/booking-app', isPrivate: false, imported: new Map(),
+  labels: [{ id: 'LA_1', name: 'bug', color: 'd73a4a' }],
+  assignees: [{ id: 'U_1', login: 'amina', name: 'Amina K' }],
+  milestones: [{ id: 'MI_1', number: 3, title: 'Sprint 3', dueOn: '2027-01-10T00:00:00Z' }],
+  issueTypes: [{ id: 'IT_1', name: 'Bug' }],
+};
 
 let studio: Studio;
 let host: string;
@@ -62,6 +70,7 @@ beforeAll(async () => {
       ['/assets/app.js', { body: Buffer.from('console.log(1)'), type: 'text/javascript' }],
     ]),
     read: async (_config, log) => { log('5 issues read'); return read; },
+    importTarget: async (repo) => ({ ...TARGET, nameWithOwner: repo }),
   });
   host = `127.0.0.1:${studio.port}`;
   origin = `http://${host}`;
@@ -184,6 +193,10 @@ describe('S4: no CORS, state changes need POST + token + Origin', () => {
       '/api/override': JSON.stringify({ key: K, override: null }),
       '/api/setup': JSON.stringify({ stripTitlePrefix: true }),
       '/api/sync': '{}',
+      '/api/drafts/add': JSON.stringify({ text: 'The page is broken today', single: true }),
+      '/api/drafts/update': JSON.stringify({ id: '0123456789abcdef', patch: { state: 'ready' } }),
+      '/api/drafts/remove': JSON.stringify({ ids: ['0123456789abcdef'] }),
+      '/api/drafts/target': JSON.stringify({ repo: 'acme/booking-app' }),
     };
     const cases: [string, Record<string, string>, number][] = [
       ['no cookie', { host, origin, 'x-gloss': '1', 'content-type': 'application/json' }, 401],
@@ -199,7 +212,7 @@ describe('S4: no CORS, state changes need POST + token + Origin', () => {
     }
   });
   it('rejects GET on a mutating route', async () => {
-    for (const path of ['/api/sync', '/api/items', '/api/override', '/api/setup']) {
+    for (const path of ['/api/sync', '/api/items', '/api/override', '/api/setup', '/api/drafts/add', '/api/drafts/update', '/api/drafts/remove', '/api/drafts/target']) {
       expect((await call(studio.port, { path, headers: ok() })).status, path).toBe(405);
     }
   });
@@ -296,5 +309,66 @@ describe('API', () => {
     for (const path of ['/../package.json', '/%2e%2e/package.json', '/assets/../../package.json', '/etc/passwd']) {
       expect((await call(studio.port, { path, headers: ok() })).status, path).toBe(404);
     }
+  });
+});
+
+describe('Import drafts (Studio prepares, the terminal publishes)', () => {
+  const send = (path: string, value: unknown) => call(studio.port, { method: 'POST', path, headers: post(), body: JSON.stringify(value) });
+  const get = async (path: string) => { const r = await call(studio.port, { path, headers: ok() }); return { status: r.status, body: JSON.parse(r.body) }; };
+
+  it('starts empty, aimed at the sheet repository, with the publish command', async () => {
+    const { body } = await get('/api/drafts');
+    expect(body).toMatchObject({ repo: 'acme/booking-app', repos: ['acme/booking-app'], command: 'gloss import --drafts --repo acme/booking-app', drafts: [] });
+  });
+  it('adds one message, or splits many, and says what it left out', async () => {
+    let snap = JSON.parse((await send('/api/drafts/add', { text: 'ok', single: true, reporter: 'Eric' })).body);
+    expect(snap.added).toBe(1); // one message is kept as typed, however short
+    snap = JSON.parse((await send('/api/drafts/add', { text: '- The calendar skips March\n- thanks\n- @eric export fails, call +250 700 000 000', single: false })).body);
+    expect(snap.added).toBe(2);
+    expect(snap.skipped).toEqual([{ text: 'thanks', reason: 'too short' }]);
+    const last = snap.drafts.at(-1);
+    expect(last).toMatchObject({ state: 'draft', mentions: true, contact: ['phone'] });
+    expect(last.final.body).toContain('`@eric`');
+    expect(last.final.body).toMatch(/<!-- gloss-import:[0-9a-f]{12} -->$/);
+    expect(last.githubLink).toMatch(/^https:\/\/github\.com\/acme\/booking-app\/issues\/new\?title=/);
+    expect(JSON.parse((await send('/api/drafts/add', { text: '- The calendar skips March', single: false })).body).skipped[0].reason).toBe('repeated');
+    for (const bad of [{ text: '', single: true }, { text: 'x', single: 'yes' }, { text: 'x'.repeat(200_001), single: true }, { text: 'x', single: true, other: 1 }]) {
+      expect((await send('/api/drafts/add', bad)).status, JSON.stringify(bad).slice(0, 60)).toBe(400);
+    }
+  });
+  it('edits drafts with strict validation', async () => {
+    const { body } = await get('/api/drafts');
+    const id = body.drafts[1].id;
+    const snap = JSON.parse((await send('/api/drafts/update', { id, patch: { title: 'Calendar skips March', labels: ['bug', 'bug'], assignees: ['amina'], milestone: 3, issueType: 'Bug', state: 'ready' } })).body);
+    expect(snap.drafts[1]).toMatchObject({ title: 'Calendar skips March', labels: ['bug'], assignees: ['amina'], milestone: 3, issueType: 'Bug', state: 'ready' });
+    expect(snap.drafts[1].githubLink).toContain('labels=bug');
+    for (const patch of [{ title: '' }, { state: 'published' }, { milestone: 'three' }, { assignees: ['not a login!'] }, { labels: Array(11).fill('x') }, {}, { other: 1 }]) {
+      expect((await send('/api/drafts/update', { id, patch })).status, JSON.stringify(patch)).toBe(400);
+    }
+    expect((await send('/api/drafts/update', { id: 'ffffffffffffffff', patch: { state: 'ready' } })).status).toBe(404);
+    expect((await send('/api/drafts/update', { id: '../../etc', patch: { state: 'ready' } })).status).toBe(400);
+  });
+  it('reads options with the read token, without leaking GitHub ids', async () => {
+    const { status, body } = await get('/api/drafts/options');
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      repo: 'acme/booking-app', isPrivate: false, labels: [{ name: 'bug', color: 'd73a4a' }], assignees: [{ login: 'amina', name: 'Amina K' }],
+      milestones: [{ number: 3, title: 'Sprint 3', dueOn: '2027-01-10T00:00:00Z' }], issueTypes: [{ name: 'Bug' }],
+    });
+  });
+  it('only targets repositories on this sheet', async () => {
+    expect((await send('/api/drafts/target', { repo: 'evil/elsewhere' })).status).toBe(400);
+    expect((await send('/api/drafts/target', { repo: 'ACME/booking-app' })).status).toBe(200);
+  });
+  it('cannot edit a published draft, and discards on request', async () => {
+    const file = (await files.readDrafts())!;
+    const { published } = await import('../src/import/stored.js');
+    await files.writeDrafts({ ...file, drafts: [published(file.drafts[0]!, { number: 9, url: 'https://github.com/acme/booking-app/issues/9' }), ...file.drafts.slice(1)] });
+    const { body } = await get('/api/drafts');
+    expect(body.drafts[0]).toMatchObject({ state: 'published', body: '', issue: { number: 9 }, githubLink: null });
+    expect((await send('/api/drafts/update', { id: body.drafts[0].id, patch: { state: 'draft' } })).status).toBe(409);
+    const left = JSON.parse((await send('/api/drafts/remove', { ids: body.drafts.map((d: { id: string }) => d.id) })).body);
+    expect(left.drafts).toEqual([]);
+    expect((await send('/api/drafts/remove', { ids: [] })).status).toBe(400);
   });
 });
