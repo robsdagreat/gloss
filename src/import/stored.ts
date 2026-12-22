@@ -15,7 +15,27 @@ export type StoredDraft = Editable & {
   milestone: number | null; // number
   issueType: string | null; // name
   issue: { number: number; url: string } | null;
+  /** The epic this draft goes under: another draft, or an existing issue. */
+  parent?: DraftParent;
 };
+
+export type DraftParent = { kind: 'draft'; id: string } | { kind: 'issue'; number: number } | null;
+
+/** GitHub nests sub-issues at most 8 levels deep. */
+export const MAX_DEPTH = 8;
+
+/** The chain of drafts above this one; null when it loops back on itself. */
+export function ancestors(file: DraftsFile, id: string): string[] | null {
+  const byId = new Map(file.drafts.map((d) => [d.id, d]));
+  const chain: string[] = [];
+  let at = byId.get(id)?.parent;
+  while (at && at.kind === 'draft') {
+    if (at.id === id || chain.includes(at.id)) return null;
+    chain.push(at.id);
+    at = byId.get(at.id)?.parent;
+  }
+  return chain;
+}
 
 export type DraftsFile = { version: 1; repo: string | null; drafts: StoredDraft[] };
 
@@ -84,6 +104,8 @@ export type PublishItem = {
   assigneeIds: string[];
   milestoneId: string | null;
   issueTypeId: string | null;
+  /** A draft created in the same run (its id), or an existing issue (its number). */
+  parent: { kind: 'draft'; id: string; title: string } | { kind: 'issue'; number: number } | null;
 };
 
 /** Ready drafts with their names turned into GitHub ids. Any name GitHub doesn't know stops the whole publish. */
@@ -119,12 +141,41 @@ export function resolveForPublish(file: DraftsFile, target: ImportTarget, report
       issueTypeId = find(target.issueTypes, d.issueType, 'name')?.id ?? null;
       if (!issueTypeId) problems.push(`${where}: ${target.nameWithOwner} has no issue type "${d.issueType}".`);
     }
+    let parent: PublishItem['parent'] = null;
+    const p = d.parent ?? null;
+    if (p?.kind === 'issue') parent = p;
+    if (p?.kind === 'draft') {
+      const up = file.drafts.find((x) => x.id === p.id);
+      const chain = ancestors(file, d.id);
+      if (!up) problems.push(`${where}: its epic was discarded. Choose another, or none.`);
+      else if (chain === null) problems.push(`${where}: its epics loop back to it. Untangle them in Studio.`);
+      else if (chain.length >= MAX_DEPTH) problems.push(`${where}: GitHub nests sub-issues at most ${MAX_DEPTH} levels deep.`);
+      else if (up.state === 'published' && up.issue) parent = { kind: 'issue', number: up.issue.number };
+      else if (up.state === 'ready') parent = { kind: 'draft', id: up.id, title: up.title };
+      else if (up.state === 'outside') problems.push(`${where}: its epic "${up.title}" was opened on GitHub. Put it under that issue's number instead.`);
+      else problems.push(`${where}: its epic "${up.title}" is not ready. Mark it Ready too.`);
+    }
     items.push({
       id: d.id,
       draft: { ...finalize(d), text: d.text, reporter: d.reporter, marker: d.marker, contact: contactOf(d) },
-      labelIds, assigneeIds, milestoneId, issueTypeId,
+      labelIds, assigneeIds, milestoneId, issueTypeId, parent,
     });
   }
-  return { items, problems };
+  return { items: parentsFirst(items), problems };
+}
+
+/** Epics before their sub-issues; otherwise the order the drafts were added. */
+export function parentsFirst(items: PublishItem[]): PublishItem[] {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const out: PublishItem[] = [];
+  const placed = new Set<string>();
+  const place = (item: PublishItem, depth = 0) => {
+    if (placed.has(item.id) || depth > MAX_DEPTH + 1) return;
+    if (item.parent?.kind === 'draft') { const up = byId.get(item.parent.id); if (up) place(up, depth + 1); }
+    placed.add(item.id);
+    out.push(item);
+  };
+  for (const item of items) place(item);
+  return out;
 }
 

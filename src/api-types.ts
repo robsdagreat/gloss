@@ -94,6 +94,10 @@ export type ApiDraft = {
   milestone: number | null;
   issueType: string | null;
   issue: { number: number; url: string } | null;
+  /** The epic it goes under: another draft (its id) or an existing issue (its number). */
+  parent: ApiDraftParent;
+  /** Ids of the drafts that go under this one. */
+  children: string[];
   /** Exactly what GitHub will get. */
   final: { title: string; body: string };
   contact: ('email' | 'phone')[];
@@ -102,6 +106,8 @@ export type ApiDraft = {
   /** GitHub's own new-issue form, filled in; null when too long for a link. */
   githubLink: string | null;
 };
+
+export type ApiDraftParent = { kind: 'draft'; id: string } | { kind: 'issue'; number: number } | null;
 
 export type ApiDrafts = {
   repo: string | null;
@@ -134,6 +140,7 @@ export type DraftPatch = Partial<{
   issueType: string | null;
   keepMentions: boolean;
   state: 'draft' | 'ready' | 'outside';
+  parent: ApiDraftParent;
 }>;
 export type DraftsUpdate = { id: string; patch: DraftPatch };
 export type DraftsRemove = { ids: string[] };

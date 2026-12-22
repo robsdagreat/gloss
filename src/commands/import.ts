@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as p from '@clack/prompts';
 import { checkWriteScopes, createClient, createIssueWriter, GitHubError, type GitHubClient } from '../github/client.js';
-import { readImportTarget, type ImportTarget } from '../github/queries.js';
+import { readImportTarget, readIssuesByNumber, type ImportTarget } from '../github/queries.js';
 import { resolveToken, resolveWriteToken, tokenHelp, WRITE_TOKEN_HELP } from '../github/token.js';
 import { originUrl, parseGitHubRemote, parseRepoArg } from '../git.js';
 import { makeDrafts, type Draft, type Skipped } from '../import/drafts.js';
@@ -26,6 +26,7 @@ export type ImportFlags = {
   dryRun?: boolean;
   yes?: boolean;
   drafts?: boolean;
+  under?: string;
 };
 
 const MAX_INPUT = 1024 * 1024;
@@ -141,6 +142,10 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
   const max = flags.max === undefined ? DEFAULT_MAX : Number(flags.max);
   if (!Number.isInteger(max) || max < 1 || max > HARD_MAX) throw new UserError(`--max takes a number from 1 to ${HARD_MAX}.`);
 
+  const under = flags.under === undefined ? null : Number(String(flags.under).replace(/^#/, ''));
+  if (under !== null && !(Number.isInteger(under) && under > 0)) throw new UserError('--under takes an issue number, e.g. --under 42.');
+  if (under !== null && flags.drafts) throw new UserError('With --drafts, choose each draft\'s epic in Studio instead of --under.');
+
   const read = await resolveToken();
   if (!read.ok) throw new UserError(tokenHelp(read.reason));
   const reader = createClient(read.token);
@@ -198,12 +203,24 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
     skippedNote = describeSkipped(skipped);
     items = drafts.map((draft) => ({
       id: draft.marker, draft, labelIds: labelIdsFor(draft, target, fixedLabels, reporterPrefix), assigneeIds: [], milestoneId: null, issueTypeId: null,
+      parent: under === null ? null : { kind: 'issue' as const, number: under },
     }));
   }
 
   const already = items.filter((i) => target.imported.has(i.draft.marker));
+  // An epic imported earlier is an existing issue now: its sub-issues go under that.
+  const earlier = new Map(already.map((i) => [i.id, target.imported.get(i.draft.marker)!.number]));
+  items = items.map((i) => (i.parent?.kind === 'draft' && earlier.has(i.parent.id) ? { ...i, parent: { kind: 'issue', number: earlier.get(i.parent.id)! } } : i));
   const fresh = items.filter((i) => !target.imported.has(i.draft.marker));
   const batch = fresh.slice(0, max);
+
+  // Existing issues the new ones go under: they must exist before anything is created.
+  const parentNumbers = batch.flatMap((i) => (i.parent?.kind === 'issue' ? [i.parent.number] : []));
+  const parents = await readIssuesByNumber(reader, target.nameWithOwner.split('/')[0]!, target.nameWithOwner.split('/')[1]!, parentNumbers);
+  const missing = [...new Set(parentNumbers.filter((n) => !parents.has(n)))];
+  if (missing.length) {
+    throw new UserError(`Nothing was created. ${target.nameWithOwner} has no issue ${missing.map((n) => `#${n}`).join(', ')} to put sub-issues under.`);
+  }
   const afterwards = async (created: Published[]) => {
     if (draftsFile && sheet) {
       await markPublished(sheet.files, created.map((c) => ({ id: c.item.id, number: c.number, url: c.url })),
@@ -220,14 +237,18 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
   }
 
   const fieldsOf = (id: string): string[] => {
+    const item = batch.find((i) => i.id === id);
+    const up = item?.parent;
+    const parentNote = up?.kind === 'draft' ? `under "${up.title}"` : up?.kind === 'issue' ? `under #${up.number} ${parents.get(up.number)?.title ?? ''}`.trim() : null;
     const d = draftsFile?.drafts.find((x) => x.id === id);
-    if (!d) return [];
+    if (!d) return parentNote ? [parentNote] : [];
     const milestone = d.milestone !== null ? target.milestones.find((m) => m.number === d.milestone)?.title : null;
     return [
       d.issueType && `type ${d.issueType}`,
       d.labels.length && `labels ${d.labels.join(', ')}`,
       d.assignees.length && `assigned to ${d.assignees.join(', ')}`,
       milestone && `milestone ${milestone}`,
+      parentNote,
     ].filter((x): x is string => Boolean(x));
   };
   p.note(batch.map((i, n) => describeDraft(i.draft, n + 1, fieldsOf(i.id))).join('\n'), `${batch.length} ${batch.length === 1 ? 'issue' : 'issues'} for ${target.nameWithOwner}`);
@@ -277,17 +298,28 @@ export async function importCommand(file: string | undefined, flags: ImportFlags
     if (!chosen.length) { p.outro('Nothing was created.'); return; }
   }
 
+  // A sub-issue needs its epic created in the same run, or already on GitHub.
+  const chosenIds = new Set(chosen.map((i) => i.id));
+  const orphans = chosen.filter((i) => i.parent?.kind === 'draft' && !chosenIds.has(i.parent.id));
+  if (orphans.length) {
+    throw new UserError(`Nothing was created. These go under an epic you left out:\n${orphans.map((i) => `  "${i.draft.title}" (under "${(i.parent as { title: string }).title}")`).join('\n')}\nTick the epic too, or change their epic in Studio.`);
+  }
+
   const created: Published[] = [];
+  const createdIds = new Map<string, string>(); // draft id → GitHub node id
   const spin = p.spinner();
   spin.start(`Creating issues in ${target.nameWithOwner}`);
   try {
     for (const item of chosen) {
       if (created.length) await pause(PAUSE_MS);
+      const parentIssueId = item.parent?.kind === 'draft' ? createdIds.get(item.parent.id) ?? null
+        : item.parent?.kind === 'issue' ? parents.get(item.parent.number)!.id : null;
       const issue = await writer.createIssue({
         title: item.draft.title, body: item.draft.body,
-        labelIds: item.labelIds, assigneeIds: item.assigneeIds, milestoneId: item.milestoneId, issueTypeId: item.issueTypeId,
+        labelIds: item.labelIds, assigneeIds: item.assigneeIds, milestoneId: item.milestoneId, issueTypeId: item.issueTypeId, parentIssueId,
       });
-      created.push({ item, ...issue });
+      createdIds.set(item.id, issue.id);
+      created.push({ item, number: issue.number, url: issue.url });
       spin.message(`Created ${created.length} of ${chosen.length}`);
     }
     spin.stop(`Created ${created.length} ${created.length === 1 ? 'issue' : 'issues'}`);

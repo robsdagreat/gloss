@@ -1,6 +1,6 @@
 // `gloss import` end to end against a fake GitHub: what is sent, what is kept
 // on disk afterwards, and that running again creates nothing (S15). Made-up data.
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -39,7 +39,16 @@ function fakeGitHub() {
         const number = 100 + issues.length;
         const issue = { number, url: `https://github.com/acme/booking-app/issues/${number}`, body: input.body, title: input.title, labels: input.labelIds ?? [] };
         issues.push(issue);
-        return ok({ createIssue: { issue: { number, url: issue.url } } });
+        return ok({ createIssue: { issue: { id: `I_${number}`, number, url: issue.url } } });
+      }
+      case 'GlossIssueIds': {
+        // Like GitHub: a number with no issue fails the whole query as NOT_FOUND.
+        const asked = [...query.matchAll(/i(\d+): issue\(number: (\d+)\)/g)].map((m) => Number(m[2]));
+        const known = [7, ...issues.map((i) => i.number)];
+        if (asked.some((n) => !known.includes(n))) {
+          return new Response(JSON.stringify({ data: null, errors: [{ type: 'NOT_FOUND', message: 'Could not resolve to an Issue.' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return ok({ repository: Object.fromEntries(asked.map((n) => [`i${n}`, { id: `I_${n}`, title: n === 7 ? 'Booking epic' : 'x' }])) });
       }
       case 'Issues':
         return ok({ repository: { issues: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: issues.map((i) => ({
@@ -121,6 +130,48 @@ describe('gloss import --drafts', () => {
     await importCommand(undefined, { drafts: true, repo: 'acme/booking-app', yes: true });
     expect((await files.readDrafts())!.drafts[0]).toMatchObject({ state: 'published', issue: { number: 42 }, body: '' });
     expect(gh.created()).toEqual([]);
+  });
+});
+
+describe('epics and sub-issues', () => {
+  const ids = () => { let n = 0; return () => (n++).toString(16).padStart(16, '0'); };
+
+  it('creates an epic before its sub-issues and puts them under it, or under an existing issue', async () => {
+    let { file } = addDrafts(emptyDrafts('acme/booking-app'), '- Sub-issue: the calendar skips March\n- Epic: booking calendar fixes\n- Another: export fails on Safari every time', { single: false, reporter: null }, new Date(), ids());
+    const [sub, epic, other] = file.drafts;
+    file = { ...file, drafts: [
+      { ...sub!, state: 'ready', parent: { kind: 'draft', id: epic!.id } }, // added before its epic
+      { ...epic!, state: 'ready' },
+      { ...other!, state: 'ready', parent: { kind: 'issue', number: 7 } },
+    ] };
+    await files.writeDrafts(file);
+
+    await importCommand(undefined, { drafts: true, repo: 'acme/booking-app', yes: true });
+
+    const made = gh.created();
+    expect(made.map((m) => m.title)).toEqual(['Epic: booking calendar fixes', 'Sub-issue: the calendar skips March', 'Another: export fails on Safari every time']);
+    expect(made[0]!.parentIssueId).toBeUndefined();
+    expect(made[1]!.parentIssueId).toBe('I_100'); // the epic just created
+    expect(made[2]!.parentIssueId).toBe('I_7'); // the existing issue
+  });
+
+  it('creates nothing when the epic is not ready or the issue number does not exist', async () => {
+    let { file } = addDrafts(emptyDrafts('acme/booking-app'), '- The calendar skips March on the page\n- Booking calendar fixes for this month', { single: false, reporter: null }, new Date(), ids());
+    await files.writeDrafts({ ...file, drafts: [{ ...file.drafts[0]!, state: 'ready', parent: { kind: 'draft', id: file.drafts[1]!.id } }, file.drafts[1]!] });
+    await expect(importCommand(undefined, { drafts: true, repo: 'acme/booking-app', yes: true })).rejects.toThrow(/is not ready/);
+
+    await files.writeDrafts({ ...file, drafts: [{ ...file.drafts[0]!, state: 'ready', parent: { kind: 'issue', number: 999 } }] });
+    await expect(importCommand(undefined, { drafts: true, repo: 'acme/booking-app', yes: true })).rejects.toThrow(/no issue #999/);
+    expect(gh.created()).toEqual([]);
+  });
+
+  it('--under puts every new issue under an existing one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'gloss-under-'));
+    const path = join(dir, 'notes.txt');
+    await writeFile(path, '- The calendar skips March on the page\n- Export fails on Safari every time');
+    await importCommand(path, { repo: 'acme/booking-app', yes: true, under: '#7' });
+    expect(gh.created().map((m) => m.parentIssueId)).toEqual(['I_7', 'I_7']);
+    await expect(importCommand(path, { repo: 'acme/booking-app', yes: true, under: 'soon' })).rejects.toThrow(/issue number/);
   });
 });
 

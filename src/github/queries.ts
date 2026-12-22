@@ -1,6 +1,6 @@
 // Read-only GraphQL queries. Field names checked against GitHub's schema
 // by introspection (Dec 2026).
-import type { GitHubClient } from './client.js';
+import { GitHubError, type GitHubClient } from './client.js';
 import type { IssueState, LinkedPR } from '../status.js';
 import type { Available, IssueScope } from '../store.js';
 
@@ -353,4 +353,31 @@ export async function readImportTarget(client: GitHubClient, owner: string, name
     labels: repo.labels.nodes, assignees: repo.assignableUsers.nodes, milestones: repo.milestones.nodes,
     issueTypes: repo.issueTypes?.nodes ?? [],
   };
+}
+
+/** Existing issues an import puts sub-issues under: number → id and title. Read token. */
+export async function readIssuesByNumber(client: GitHubClient, owner: string, name: string, numbers: number[]): Promise<Map<number, { id: string; title: string }>> {
+  const wanted = [...new Set(numbers)].filter((n) => Number.isInteger(n) && n > 0 && n < 10_000_000).slice(0, 100);
+  const found = new Map<number, { id: string; title: string }>();
+  if (!wanted.length) return found;
+  // One alias per number; the numbers are checked integers, never text.
+  const fields = wanted.map((n) => `i${n}: issue(number: ${n}) { id title }`).join('\n');
+  const data = await client.query<{ repository: Record<string, { id: string; title: string } | null> | null }>(
+    `query GlossIssueIds($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`,
+    { owner, name },
+  ).catch((err) => {
+    // A missing number is a NOT_FOUND error for the whole query: look them up one by one instead.
+    if (err instanceof GitHubError && err.kind === 'not_found' && wanted.length > 1) return null;
+    if (err instanceof GitHubError && err.kind === 'not_found') return { repository: {} as Record<string, { id: string; title: string } | null> };
+    throw err;
+  });
+  if (data === null) {
+    for (const n of wanted) for (const [k, v] of await readIssuesByNumber(client, owner, name, [n])) found.set(k, v);
+    return found;
+  }
+  for (const n of wanted) {
+    const issue = data.repository?.[`i${n}`];
+    if (issue) found.set(n, issue);
+  }
+  return found;
 }

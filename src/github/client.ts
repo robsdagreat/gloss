@@ -149,7 +149,7 @@ export function createClient(token: string, fetchImpl: FetchLike = fetch): GitHu
 // documents below, to the one repository it was made for.
 
 const CREATE_ISSUE = `mutation GlossCreateIssue($input: CreateIssueInput!) {
-  createIssue(input: $input) { issue { number url } }
+  createIssue(input: $input) { issue { id number url } }
 }`;
 const WHO_AM_I = 'query GlossWhoAmI { viewer { login } }';
 
@@ -183,6 +183,8 @@ export type NewIssue = {
   assigneeIds?: string[];
   milestoneId?: string | null;
   issueTypeId?: string | null;
+  /** Makes it a sub-issue of this issue (an epic). */
+  parentIssueId?: string | null;
 };
 
 const NODE_ID = /^[A-Za-z0-9_=-]{1,100}$/;
@@ -191,7 +193,7 @@ export type IssueWriter = {
   readonly repositoryId: string;
   /** The account the write token belongs to, and the token's scopes when GitHub reports them. */
   whoAmI(): Promise<{ login: string; scopes: Scopes }>;
-  createIssue(issue: NewIssue): Promise<{ number: number; url: string }>;
+  createIssue(issue: NewIssue): Promise<{ id: string; number: number; url: string }>;
 };
 
 /** A writer pinned to one repository. Its token is used for nothing else. */
@@ -204,12 +206,12 @@ export function createIssueWriter(token: string, repositoryId: string, fetchImpl
       const sent = await send<{ viewer: { login: string } }>(token, fetchImpl, WHO_AM_I, {});
       return { login: sent.data.viewer.login, scopes: sent.scopes };
     },
-    async createIssue({ title, body, labelIds = [], assigneeIds = [], milestoneId = null, issueTypeId = null }) {
+    async createIssue({ title, body, labelIds = [], assigneeIds = [], milestoneId = null, issueTypeId = null, parentIssueId = null }) {
       if (typeof title !== 'string' || !title.trim() || title.length > ISSUE_LIMITS.title) throw new GitHubError(`An issue title must be 1 to ${ISSUE_LIMITS.title} characters.`, 'blocked');
       if (typeof body !== 'string' || body.length > ISSUE_LIMITS.body) throw new GitHubError(`An issue body must be at most ${ISSUE_LIMITS.body} characters.`, 'blocked');
       if (labelIds.length > ISSUE_LIMITS.labels || labelIds.some((id) => !NODE_ID.test(id))) throw new GitHubError('Invalid labels.', 'blocked');
       if (assigneeIds.length > ISSUE_LIMITS.assignees || assigneeIds.some((id) => !NODE_ID.test(id))) throw new GitHubError('Invalid assignees.', 'blocked');
-      for (const id of [milestoneId, issueTypeId]) if (id !== null && !NODE_ID.test(id)) throw new GitHubError('Invalid milestone or issue type.', 'blocked');
+      for (const id of [milestoneId, issueTypeId, parentIssueId]) if (id !== null && !NODE_ID.test(id)) throw new GitHubError('Invalid milestone, issue type or parent issue.', 'blocked');
       assertOnlyCreateIssue(CREATE_ISSUE);
       const input = {
         repositoryId, title, body,
@@ -217,9 +219,10 @@ export function createIssueWriter(token: string, repositoryId: string, fetchImpl
         ...(assigneeIds.length ? { assigneeIds } : {}),
         ...(milestoneId ? { milestoneId } : {}),
         ...(issueTypeId ? { issueTypeId } : {}),
+        ...(parentIssueId ? { parentIssueId } : {}),
       };
       try {
-        const sent = await send<{ createIssue: { issue: { number: number; url: string } } }>(token, fetchImpl, CREATE_ISSUE, { input });
+        const sent = await send<{ createIssue: { issue: { id: string; number: number; url: string } } }>(token, fetchImpl, CREATE_ISSUE, { input });
         return sent.data.createIssue.issue;
       } catch (err) {
         if (err instanceof GitHubError && /not accessible|permission|FORBIDDEN/i.test(err.message)) {

@@ -115,7 +115,7 @@ export function Import({ sheetName, onToast }: Props) {
         {open.length === 0 && <p class="empty">No drafts yet. Paste a message above.</p>}
         <ol class="drafts">
           {open.map((d) => (
-            <DraftCard key={d.id} draft={d} options={options} onSave={(patch) => save(d.id, patch)}
+            <DraftCard key={d.id} draft={d} drafts={open} options={options} onSave={(patch) => save(d.id, patch)}
               onDiscard={() => void run(() => removeDrafts({ ids: [d.id] }))} />
           ))}
         </ol>
@@ -208,9 +208,63 @@ function AddPanel({ onAdd, onToast }: { onAdd: (body: { text: string; single: bo
   );
 }
 
-type CardProps = { draft: ApiDraft; options: ApiImportOptions | null; onSave: (patch: DraftPatch) => Promise<unknown>; onDiscard: () => void };
+type CardProps = { draft: ApiDraft; drafts: ApiDraft[]; options: ApiImportOptions | null; onSave: (patch: DraftPatch) => Promise<unknown>; onDiscard: () => void };
 
-function DraftCard({ draft: d, options, onSave, onDiscard }: CardProps) {
+/** This draft and every draft below it: none of them can be its epic. */
+function selfAndBelow(drafts: ApiDraft[], id: string): Set<string> {
+  const out = new Set([id]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const d of drafts) if (d.parent?.kind === 'draft' && out.has(d.parent.id) && !out.has(d.id)) { out.add(d.id); grew = true; }
+  }
+  return out;
+}
+
+function EpicField({ draft: d, drafts, onSave }: { draft: ApiDraft; drafts: ApiDraft[]; onSave: CardProps['onSave'] }) {
+  const p = d.parent;
+  const [byNumber, setByNumber] = useState(p?.kind === 'issue');
+  const [number, setNumber] = useState(p?.kind === 'issue' ? String(p.number) : '');
+  useEffect(() => { setByNumber(p?.kind === 'issue'); setNumber(p?.kind === 'issue' ? String(p.number) : ''); }, [p?.kind, p?.kind === 'issue' ? p.number : 0]);
+  const blocked = selfAndBelow(drafts, d.id);
+  const choices = drafts.filter((x) => !blocked.has(x.id) && x.state !== 'outside');
+  const value = byNumber ? 'issue' : p?.kind === 'draft' ? `draft:${p.id}` : '';
+  const saveNumber = () => {
+    const n = Number(number.replace(/^#/, '').trim());
+    if (!number.trim()) { if (p) void onSave({ parent: null }); return; }
+    if (Number.isInteger(n) && n > 0 && !(p?.kind === 'issue' && p.number === n)) void onSave({ parent: { kind: 'issue', number: n } });
+  };
+  const bad = byNumber && number.trim() !== '' && !/^#?\d{1,7}$/.test(number.trim());
+  return (
+    <div class="epic-field">
+      <label>Goes under
+        <select value={value} onChange={(e) => {
+          const v = e.currentTarget.value;
+          if (v === 'issue') { setByNumber(true); return; }
+          setByNumber(false);
+          void onSave({ parent: v.startsWith('draft:') ? { kind: 'draft', id: v.slice(6) } : null });
+        }}>
+          <option value="">No epic</option>
+          {choices.length > 0 && (
+            <optgroup label="A draft here">
+              {choices.map((x) => <option key={x.id} value={`draft:${x.id}`}>{x.title.length > 60 ? `${x.title.slice(0, 57)}…` : x.title}</option>)}
+            </optgroup>
+          )}
+          <option value="issue">An issue on GitHub…</option>
+        </select>
+      </label>
+      {byNumber && (
+        <label>Issue number
+          <input type="text" inputMode="numeric" placeholder="e.g. 42" value={number} aria-invalid={bad || undefined}
+            ref={(el) => { if (el && !p) el.focus(); }}
+            onInput={(e) => setNumber(e.currentTarget.value)} onBlur={saveNumber}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveNumber(); } }} />
+        </label>
+      )}
+    </div>
+  );
+}
+
+function DraftCard({ draft: d, drafts, options, onSave, onDiscard }: CardProps) {
   const [title, setTitle] = useState(d.title);
   const [body, setBody] = useState(d.body);
   const [reporter, setReporter] = useState(d.reporter ?? '');
@@ -225,6 +279,10 @@ function DraftCard({ draft: d, options, onSave, onDiscard }: CardProps) {
       <div class="draft-top">
         <span class={`badge badge-${d.state === 'ready' ? 'done' : outside ? 'waiting' : 'active'}`}>{stateLabel}</span>
         {d.contact.length > 0 && <span class="warn-pill">Has {d.contact.map((c) => CONTACT[c]).join(' and ')}</span>}
+        {d.state === 'ready' && d.parent?.kind === 'draft' && drafts.find((x) => x.id === (d.parent as { id: string }).id)?.state !== 'ready'
+          && <span class="warn-pill">Its epic is not ready yet</span>}
+        {d.children.length > 0 && <span class="epic-pill">Epic · {d.children.length} {d.children.length === 1 ? 'sub-issue' : 'sub-issues'}</span>}
+        {d.parent && <span class="why">{d.parent.kind === 'issue' ? `Under #${d.parent.number}` : `Under "${drafts.find((x) => x.id === (d.parent as { id: string }).id)?.title ?? 'a discarded draft'}"`}</span>}
         {d.senderHidden && <span class="why">The chat named the sender by a phone number; it is not published.</span>}
         <span class="spacer" />
         {d.state === 'draft' && <button type="button" class="btn btn-small" onClick={() => void onSave({ state: 'ready' })}>Ready to publish</button>}
@@ -283,6 +341,7 @@ function DraftCard({ draft: d, options, onSave, onDiscard }: CardProps) {
               </select>
             </label>
           )}
+          <EpicField draft={d} drafts={drafts} onSave={onSave} />
           {d.mentions && (
             <label class="check">
               <input type="checkbox" checked={d.keepMentions} onChange={(e) => void onSave({ keepMentions: e.currentTarget.checked })} />

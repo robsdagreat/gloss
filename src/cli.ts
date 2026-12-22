@@ -63,6 +63,7 @@ program
   .option('--project <link|owner/number>', "pick the repository from a Project board sheet's repositories")
   .option('--label <name>', 'add an existing label to every issue (repeatable)', (v: string, all: string[] = []) => [...all, v])
   .option('--reporter <name>', 'who reported these, when the text does not say')
+  .option('--under <number>', 'make them sub-issues of this existing issue (an epic)')
   .option('--keep-mentions', 'leave @names live, so GitHub notifies those people')
   .option('--max <n>', 'create at most this many issues (default 25, at most 100)')
   .option('--drafts', "publish the drafts marked Ready in Studio's Import page")

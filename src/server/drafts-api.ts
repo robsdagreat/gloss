@@ -3,7 +3,7 @@
 import type { ApiDraft, ApiDrafts, ApiImportOptions, DraftPatch } from '../api-types.js';
 import type { ImportTarget } from '../github/queries.js';
 import { contactOf, finalize, neutralizeMentions } from '../import/drafts.js';
-import { DRAFT_LIMITS, newIssueLink, type DraftsFile, type StoredDraft } from '../import/stored.js';
+import { ancestors, DRAFT_LIMITS, MAX_DEPTH, newIssueLink, type DraftsFile, type StoredDraft } from '../import/stored.js';
 import type { Config } from '../store.js';
 import { HttpError } from './api.js';
 
@@ -38,12 +38,14 @@ export function publishCommand(config: Config): string {
     : `gloss import --drafts --repo ${config.sheet.repo.owner}/${config.sheet.repo.name}`;
 }
 
-export function toApiDraft(d: StoredDraft, repo: string | null): ApiDraft {
+export function toApiDraft(d: StoredDraft, repo: string | null, all: StoredDraft[] = []): ApiDraft {
   const final = finalize(d);
   return {
     id: d.id, state: d.state, title: d.title, body: d.body, reporter: d.reporter, when: d.when,
     senderHidden: d.senderHidden, keepMentions: d.keepMentions,
     labels: d.labels, assignees: d.assignees, milestone: d.milestone, issueType: d.issueType, issue: d.issue,
+    parent: d.parent ?? null,
+    children: all.filter((x) => x.parent?.kind === 'draft' && x.parent.id === d.id).map((x) => x.id),
     final,
     contact: d.state === 'published' ? [] : contactOf(d),
     mentions: neutralizeMentions(d.body + d.title) !== d.body + d.title,
@@ -52,7 +54,7 @@ export function toApiDraft(d: StoredDraft, repo: string | null): ApiDraft {
 }
 
 export function toDraftsSnapshot(file: DraftsFile, config: Config): ApiDrafts {
-  return { repo: file.repo, repos: sheetRepos(config), command: publishCommand(config), drafts: file.drafts.map((d) => toApiDraft(d, file.repo)) };
+  return { repo: file.repo, repos: sheetRepos(config), command: publishCommand(config), drafts: file.drafts.map((d) => toApiDraft(d, file.repo, file.drafts)) };
 }
 
 export function toImportOptions(t: ImportTarget): ApiImportOptions {
@@ -81,7 +83,7 @@ export function parseUpdate(body: unknown): { id: string; patch: DraftPatch } {
   if (typeof body.id !== 'string' || !ID.test(body.id)) bad('Invalid draft id');
   const raw = body.patch;
   if (!isObject(raw)) return bad('patch must be an object');
-  onlyKeys(raw, ['title', 'body', 'reporter', 'labels', 'assignees', 'milestone', 'issueType', 'keepMentions', 'state']);
+  onlyKeys(raw, ['title', 'body', 'reporter', 'labels', 'assignees', 'milestone', 'issueType', 'keepMentions', 'state', 'parent']);
   if (!Object.keys(raw).length) bad('Nothing to change');
   const patch: DraftPatch = {};
   if ('title' in raw) { patch.title = text(raw.title, 'title', DRAFT_LIMITS.title); if (!patch.title.trim()) bad('A title cannot be empty'); }
@@ -95,8 +97,39 @@ export function parseUpdate(body: unknown): { id: string; patch: DraftPatch } {
   }
   if ('issueType' in raw) patch.issueType = raw.issueType === null ? null : text(raw.issueType, 'issueType', DRAFT_LIMITS.issueType).trim() || null;
   if ('keepMentions' in raw) { if (typeof raw.keepMentions !== 'boolean') bad('keepMentions must be true or false'); patch.keepMentions = raw.keepMentions as boolean; }
+  if ('parent' in raw) patch.parent = parseParent(raw.parent, body.id as string);
   if ('state' in raw) { if (!['draft', 'ready', 'outside'].includes(raw.state as string)) bad('state must be draft, ready or outside'); patch.state = raw.state as DraftPatch['state']; }
   return { id: body.id as string, patch };
+}
+
+function parseParent(raw: unknown, self: string): DraftPatch['parent'] {
+  if (raw === null) return null;
+  if (!isObject(raw)) return bad('parent must be a draft, an issue number or null');
+  if (raw.kind === 'draft') {
+    onlyKeys(raw, ['kind', 'id']);
+    if (typeof raw.id !== 'string' || !ID.test(raw.id)) bad('Invalid parent draft');
+    if (raw.id === self) bad('A draft cannot go under itself');
+    return { kind: 'draft', id: raw.id as string };
+  }
+  if (raw.kind === 'issue') {
+    onlyKeys(raw, ['kind', 'number']);
+    if (!(Number.isInteger(raw.number) && (raw.number as number) > 0 && (raw.number as number) < 10_000_000)) bad('The epic must be an issue number');
+    return { kind: 'issue', number: raw.number as number };
+  }
+  return bad('parent must be a draft, an issue number or null');
+}
+
+/** Checks a parent change against the other drafts: it must exist, not loop, and fit GitHub's depth. */
+export function checkParents(file: DraftsFile, id: string): void {
+  const d = file.drafts.find((x) => x.id === id);
+  const p = d?.parent;
+  if (!p || p.kind !== 'draft') return;
+  if (!file.drafts.some((x) => x.id === p.id)) throw new HttpError(400, 'That epic is not one of the drafts');
+  const chain = ancestors(file, id);
+  if (chain === null) throw new HttpError(400, 'That would put a draft under one of its own sub-issues');
+  const below = (at: string, depth: number): number =>
+    Math.max(depth, ...file.drafts.filter((x) => x.parent?.kind === 'draft' && x.parent.id === at).map((x) => below(x.id, depth + 1)));
+  if (chain.length + 1 + below(id, 0) > MAX_DEPTH) throw new HttpError(400, `GitHub nests sub-issues at most ${MAX_DEPTH} levels deep`);
 }
 
 export function applyDraftPatch(d: StoredDraft, patch: DraftPatch): StoredDraft {

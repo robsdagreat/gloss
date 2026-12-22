@@ -19,7 +19,7 @@ import { randomBytes } from 'node:crypto';
 import type { ApiImportOptions } from '../api-types.js';
 import type { ImportTarget } from '../github/queries.js';
 import { addDrafts, emptyDrafts, type DraftsFile } from '../import/stored.js';
-import { applyDraftPatch, parseAdd, parseRemove, parseTarget, parseUpdate, sheetRepos, toDraftsSnapshot, toImportOptions } from './drafts-api.js';
+import { applyDraftPatch, checkParents, parseAdd, parseRemove, parseTarget, parseUpdate, sheetRepos, toDraftsSnapshot, toImportOptions } from './drafts-api.js';
 
 export { toSnapshot } from './api.js';
 
@@ -293,16 +293,28 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
         if (i < 0) throw new HttpError(404, 'No such draft');
         const drafts = [...file.drafts];
         drafts[i] = applyDraftPatch(drafts[i]!, patch);
-        return { ...file, drafts };
+        const next = { ...file, drafts };
+        if ('parent' in patch) checkParents(next, id);
+        return next;
       }));
     }
     if (path === '/api/drafts/remove') {
       const ids = new Set(parseRemove(await readJson(req)));
-      return json(res, 200, await editDrafts((file) => ({ ...file, drafts: file.drafts.filter((d) => !ids.has(d.id)) })));
+      // Sub-issues of a discarded epic stay, with no epic.
+      return json(res, 200, await editDrafts((file) => ({
+        ...file,
+        drafts: file.drafts.filter((d) => !ids.has(d.id))
+          .map((d) => (d.parent?.kind === 'draft' && ids.has(d.parent.id) && d.state !== 'published' ? { ...d, parent: null } : d)),
+      })));
     }
     if (path === '/api/drafts/target') {
       const repo = parseTarget(await readJson(req), config);
-      return json(res, 200, await editDrafts((file) => ({ ...file, repo })));
+      // Issue numbers belong to one repository: epics given by number are cleared when it changes.
+      return json(res, 200, await editDrafts((file) => ({
+        ...file, repo,
+        drafts: repo === file.repo ? file.drafts
+          : file.drafts.map((d) => (d.parent?.kind === 'issue' && d.state !== 'published' ? { ...d, parent: null } : d)),
+      })));
     }
     return json(res, 404, { error: 'Not found' });
   }

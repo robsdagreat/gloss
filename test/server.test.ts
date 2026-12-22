@@ -359,6 +359,26 @@ describe('Import drafts (Studio prepares, the terminal publishes)', () => {
     expect((await send('/api/drafts/update', { id: 'ffffffffffffffff', patch: { state: 'ready' } })).status).toBe(404);
     expect((await send('/api/drafts/update', { id: '../../etc', patch: { state: 'ready' } })).status).toBe(400);
   });
+  it('puts drafts under an epic, refusing loops, and frees them when the epic is discarded', async () => {
+    const { body } = await get('/api/drafts');
+    const [a, b, c] = body.drafts.map((d: { id: string }) => d.id);
+    let snap = JSON.parse((await send('/api/drafts/update', { id: b, patch: { parent: { kind: 'draft', id: a } } })).body);
+    expect(snap.drafts[0].children).toEqual([b]);
+    expect(snap.drafts[1].parent).toEqual({ kind: 'draft', id: a });
+    expect((await send('/api/drafts/update', { id: a, patch: { parent: { kind: 'draft', id: b } } })).status).toBe(400); // a loop
+    expect((await send('/api/drafts/update', { id: a, patch: { parent: { kind: 'draft', id: a } } })).status).toBe(400); // itself
+    expect((await send('/api/drafts/update', { id: a, patch: { parent: { kind: 'draft', id: 'ffffffffffffffff' } } })).status).toBe(400);
+    for (const parent of [{ kind: 'issue', number: 0 }, { kind: 'issue', number: '7' }, { kind: 'issue', number: 7, extra: 1 }, { kind: 'other' }, 'a']) {
+      expect((await send('/api/drafts/update', { id: c, patch: { parent } })).status, JSON.stringify(parent)).toBe(400);
+    }
+    snap = JSON.parse((await send('/api/drafts/update', { id: c, patch: { parent: { kind: 'issue', number: 7 } } })).body);
+    expect(snap.drafts[2].parent).toEqual({ kind: 'issue', number: 7 });
+    snap = JSON.parse((await send('/api/drafts/remove', { ids: [a] })).body);
+    expect(snap.drafts.find((d: { id: string }) => d.id === b).parent).toBeNull();
+    // Re-add a draft so the later tests keep three.
+    await send('/api/drafts/add', { text: 'The booking page loses the chosen date', single: true });
+    await send('/api/drafts/update', { id: c, patch: { parent: null } });
+  });
   it('reads options with the read token, without leaking GitHub ids', async () => {
     const { status, body } = await get('/api/drafts/options');
     expect(status).toBe(200);
