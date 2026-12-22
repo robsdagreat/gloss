@@ -211,7 +211,7 @@ function TitlesPart({ setup, onSave }: PartProps) {
 
 function ColumnsPart({ setup, onSave }: PartProps) {
   const [names, setNames] = useState(setup.columns);
-  const keys = ['summary', 'reporter', 'status', 'deadline'] as const;
+  const keys = ['summary', 'reporter', 'status', 'deadline', 'notes'] as const;
   const dirty = keys.some((k) => names[k] !== setup.columns[k]);
   return (
     <section class="setup-part" aria-labelledby="setup-columns">

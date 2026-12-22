@@ -322,11 +322,12 @@ function ItemsTable({ data, rows, sort, onSort, selected, onToggle, onToggleAll,
             </th>
             <Th {...th} label="#" cls="c-ref" width="7%" locked sortKey="number" />
             <Th {...th} label="Title" cls="c-title" width="19%" locked />
-            <Th {...th} label={cols.summary} cls="own c-summary" width="25%" locked={false} />
-            <Th {...th} label={cols.reporter} cls="own c-reporter" width="11%" locked={false} />
-            <Th {...th} label={cols.status} cls="c-status" width="15%" locked sortKey="status" />
-            <Th {...th} label="Pull request" cls="c-pr" width="9%" locked />
-            <Th {...th} label={cols.deadline} cls="last c-deadline" width="11%" sortKey="deadline" />
+            <Th {...th} label={cols.summary} cls="own c-summary" width="20%" locked={false} />
+            <Th {...th} label={cols.reporter} cls="own c-reporter" width="10%" locked={false} />
+            <Th {...th} label={cols.status} cls="c-status" width="13%" locked sortKey="status" />
+            <Th {...th} label="Pull request" cls="c-pr" width="8%" locked />
+            <Th {...th} label={cols.deadline} cls="c-deadline" width="10%" sortKey="deadline" />
+            <Th {...th} label={cols.notes} cls="own last c-notes" width="13%" locked={false} />
           </tr>
         </thead>
         <tbody>
@@ -359,7 +360,7 @@ function ItemsTable({ data, rows, sort, onSort, selected, onToggle, onToggleAll,
                   <OverrideControl data={data} item={item} onOverride={onOverride} />
                 </td>
                 <td class={`mono c-pr${item.prs.length ? '' : ' muted'}`}>{prLabel(item)}</td>
-                <td class={`last c-deadline${late > 0 ? ' late' : ''}`}>
+                <td class={`c-deadline${late > 0 ? ' late' : ''}`}>
                   {item.deadlineFromGitHub ? (
                     <>
                       {shortDate(item.deadline!)}
@@ -372,6 +373,12 @@ function ItemsTable({ data, rows, sort, onSort, selected, onToggle, onToggleAll,
                     />
                   )}
                   {late > 0 && <small>{late} {late === 1 ? 'day' : 'days'} late</small>}
+                </td>
+                <td class="own last c-notes">
+                  <EditableCell
+                    label={`${cols.notes} for ${ref}`} value={item.notes} placeholder="Add" maxLength={2000}
+                    onSave={(notes) => onEdit(item.key, { notes })}
+                  />
                 </td>
               </tr>
             );

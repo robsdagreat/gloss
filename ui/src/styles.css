@@ -491,6 +491,7 @@ input.date-input:focus { background-color: var(--field-bg); border-color: var(--
   --c-summary: #fdfbf3;
   --c-reporter: #fbf6eb;
   --c-deadline: #f8f1e9;
+  --c-notes: #fcf9f0;
 }
 .t :is(td, th).c-ref { background-color: var(--c-ref); }
 .t :is(td, th).c-title { background-color: var(--c-title); }
@@ -499,7 +500,8 @@ input.date-input:focus { background-color: var(--field-bg); border-color: var(--
 .t :is(td, th).c-summary { background-color: var(--c-summary); }
 .t :is(td, th).c-reporter { background-color: var(--c-reporter); }
 .t :is(td, th).c-deadline { background-color: var(--c-deadline); }
-.t thead th:is(.c-ref, .c-title, .c-status, .c-pr, .c-summary, .c-reporter, .c-deadline) {
+.t :is(td, th).c-notes { background-color: var(--c-notes); }
+.t thead th:is(.c-ref, .c-title, .c-status, .c-pr, .c-summary, .c-reporter, .c-deadline, .c-notes) {
   background-image: linear-gradient(rgba(20, 20, 19, 0.035), rgba(20, 20, 19, 0.035));
 }
 /* The selection tint still shows on top of the column shades. */
@@ -514,3 +516,4 @@ input.date-input:focus { background-color: var(--field-bg); border-color: var(--
 .epic-pill { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: #e9e4f5; color: #4a3a7a; }
 select { padding-right: 34px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
 .import-target label.check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+.item-note { font-size: 14px; margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }

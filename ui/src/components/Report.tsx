@@ -38,6 +38,7 @@ export function Report({ data }: { data: ApiSnapshot }) {
                     <div>
                       <div class="item-text">{displaySummary(item)}</div>
                       {meta && <div class="item-meta">{meta}</div>}
+                      {item.notes.trim() && <div class="item-note">{item.notes.trim()}</div>}
                     </div>
                     <StatusBadge kind={kindOf(data, item)} label={statusLabel(data, item)} />
                   </li>

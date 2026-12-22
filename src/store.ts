@@ -37,7 +37,7 @@ export type DeadlineSource =
 /** A setting Gloss proposes and the user may override. Detection never replaces a user choice. */
 export type Choice<T> = { value: T; origin: 'detected' | 'user'; reason: string };
 
-export type ColumnKey = 'summary' | 'reporter' | 'status' | 'deadline';
+export type ColumnKey = 'summary' | 'reporter' | 'status' | 'deadline' | 'notes';
 export type ColumnLabels = Record<ColumnKey, string>;
 
 export const DEFAULT_COLUMNS: ColumnLabels = {
@@ -45,6 +45,7 @@ export const DEFAULT_COLUMNS: ColumnLabels = {
   reporter: 'Reporter',
   status: 'Status',
   deadline: 'Deadline',
+  notes: 'Notes',
 };
 
 /** What the Project offers, refreshed on every sync, so Setup can offer the alternatives. */
@@ -134,7 +135,8 @@ type ConfigV1 = {
 };
 
 export function migrateConfig(raw: Config | ConfigV1): Config {
-  if (raw.version === 2) return raw;
+  // Sheets made before the Notes column get its default name.
+  if (raw.version === 2) return { ...raw, columns: { ...DEFAULT_COLUMNS, ...raw.columns } };
   const repo = raw.repo;
   return {
     version: 2,

@@ -47,7 +47,9 @@ set a manual status (it clears when GitHub's state changes); toggle the stakehol
 preview; sync with a live log. Without a GitHub login it opens on the last sync.
 
 Exports (from Studio's Share list or `gloss export`) contain exactly the stakeholder
-preview's columns: summary, reporter, status and deadline, with your column names.
+preview's columns: summary, reporter, status, deadline and notes, with your column names.
+Notes are yours to write in Studio, for what stakeholders should know ("waiting on the
+client's logo"); the column is left out of an export when no row has a note.
 For a report on some issues only, give a range: `gloss export --issues 23-30` (or
 `23-30,35`; on a board with several repositories `backend#23-30`). In Studio, type it
 in the Issues box on Items: the table, the preview and the exports follow it, and

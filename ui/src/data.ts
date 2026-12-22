@@ -62,7 +62,7 @@ const statuses: StatusDef[] = [
   { id: 'delayed', label: 'Delayed', kind: 'attention', origin: 'detected' },
   { id: 'wont_do', label: "Won't do", kind: 'dropped', origin: 'detected' },
 ];
-const columns = { summary: 'Plain-language summary', reporter: 'Reporter', status: 'Status', deadline: 'Deadline' };
+const columns = { summary: 'Plain-language summary', reporter: 'Reporter', status: 'Status', deadline: 'Deadline', notes: 'Notes' };
 
 export const devFixture: ApiSnapshot = {
   sheet: { kind: 'project', name: 'Booking app', repos: [REPO] },

@@ -42,10 +42,10 @@ const statuses: StatusDef[] = [
   { id: 'delayed', label: '"><img src=x onerror=alert(1)>', kind: 'attention', origin: 'user' },
   { id: 'wont_do', label: '-Dropped', kind: 'dropped', origin: 'user' },
 ];
-const columns = { summary: '=SUM(A1)', reporter: '<script>alert("col")</script>', status: '+Status', deadline: '@Due' };
+const columns = { summary: '=SUM(A1)', reporter: '<script>alert("col")</script>', status: '+Status', deadline: '@Due', notes: '=Note' };
 
 // Every injection string appears in every exported field: summary, reporter,
-// override note (report meta), status names, column names and the Project title.
+// notes, override note (report meta), status names, column names and the Project title.
 const snapshot: ApiSnapshot = {
   sheet: { kind: 'project', name: 'App', repos: ['acme/app'] },
   project: { number: 1, title: '<script>alert("title")</script>', url: '' },
@@ -63,6 +63,7 @@ const snapshot: ApiSnapshot = {
     displayTitle: s,
     summary: s,
     reporter: s,
+    notes: s,
     derived: statuses[i % statuses.length]!.id,
     override: i % 2 ? { status: 'delayed', note: s } : null,
   })),
@@ -89,9 +90,15 @@ describe('shared columns', () => {
     expect(headers).toEqual(exportColumns(snapshot).map((c) => c.header));
     expect(headers).toEqual(Object.values(columns));
     const csvHeader = toCsv(snapshot).toString('utf8').replace(/^\uFEFF/, '').split('\r\n')[0];
-    expect(csvHeader).toBe(`"'=SUM(A1)","<script>alert(""col"")</script>","'+Status","'@Due"`);
+    expect(csvHeader).toBe(`"'=SUM(A1)","<script>alert(""col"")</script>","'+Status","'@Due","'=Note"`);
     const sheet = unzipEntry(toXlsx(snapshot), 'xl/worksheets/sheet1.xml');
     expect(sheet).toContain('<t xml:space="preserve">&lt;script&gt;alert(&quot;col&quot;)&lt;/script&gt;</t>');
+  });
+  it('leaves the notes column out when no row has a note', () => {
+    const quiet = { ...snapshot, items: snapshot.items.map((i) => ({ ...i, notes: ' ' })) };
+    expect(exportColumns(quiet).map((c) => c.key)).toEqual(['summary', 'reporter', 'status', 'deadline']);
+    expect(toCsv(quiet).toString('utf8').split('\r\n')[0]).not.toContain('Note');
+    expect(toHtml(quiet)).not.toContain('class="note"');
   });
   it('makes safe file names', () => {
     expect(exportFilename({ ...snapshot, project: { number: 1, title: '../../etc/pass wd"', url: '' } }, 'csv')).toBe('etc-pass-wd-progress-2026-12-21.csv');
@@ -108,7 +115,7 @@ describe('CSV (S12)', () => {
     expect(text.startsWith('\uFEFF')).toBe(true);
     // Parse RFC 4180: every field is quoted.
     const fields = [...text.slice(1).matchAll(/"((?:[^"]|"")*)"/g)].map((m) => m[1]!.replace(/""/g, '"'));
-    expect(fields.length).toBe((snapshot.items.length + 1) * 4);
+    expect(fields.length).toBe((snapshot.items.length + 1) * 5);
     for (const f of fields) expect(/^[=+\-@\t\r]/.test(f), JSON.stringify(f)).toBe(false);
     expect(fields).toContain("'=HYPERLINK(\"http://evil.example\",\"click\")");
     expect(fields).toContain('Café, "quoted", and\nnew line');
@@ -181,7 +188,7 @@ describe('HTML report (S13)', () => {
       expect(tag, tag).not.toMatch(/\s(src|href|action|style)\s*=/i);
       // Classes are fixed names, never text from GitHub or a user.
       for (const cls of /\sclass="([^"]*)"/.exec(tag)?.[1]?.split(' ') ?? []) {
-        expect(['eyebrow', 'page', 'frame', 'head', 'lede', 'tiles', 'tile', 'num', 'lab', 'glabel', 'last', 'text', 'meta', 'badge', 'done', 'active', 'attention', 'waiting', 'dropped', 'empty', 'foot'], tag).toContain(cls);
+        expect(['eyebrow', 'page', 'frame', 'head', 'lede', 'tiles', 'tile', 'num', 'lab', 'glabel', 'last', 'text', 'meta', 'note', 'badge', 'done', 'active', 'attention', 'waiting', 'dropped', 'empty', 'foot'], tag).toContain(cls);
       }
     }
     expect(html.match(/<\/style>/g)).toHaveLength(1);

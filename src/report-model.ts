@@ -56,12 +56,13 @@ export function longDate(iso: string): string {
 export type ColumnKey = keyof ColumnLabels;
 export type ExportColumn = { key: ColumnKey; header: string; width: number };
 
-const WIDTHS: Record<ColumnKey, number> = { summary: 60, reporter: 18, status: 14, deadline: 14 };
-const ORDER: ColumnKey[] = ['summary', 'reporter', 'status', 'deadline'];
+const WIDTHS: Record<ColumnKey, number> = { summary: 60, reporter: 18, status: 14, deadline: 14, notes: 40 };
+const ORDER: ColumnKey[] = ['summary', 'reporter', 'status', 'deadline', 'notes'];
 
-/** The export's columns, with the names this team gave them. */
-export function exportColumns(snapshot: Pick<ApiSnapshot, 'columns'>): ExportColumn[] {
-  return ORDER.map((key) => ({ key, header: snapshot.columns[key], width: WIDTHS[key] }));
+/** The export's columns, with the names this team gave them. Notes only when some row has one. */
+export function exportColumns(snapshot: Pick<ApiSnapshot, 'columns' | 'items'>): ExportColumn[] {
+  const withNotes = snapshot.items.some((i) => i.notes.trim());
+  return ORDER.filter((key) => key !== 'notes' || withNotes).map((key) => ({ key, header: snapshot.columns[key], width: WIDTHS[key] }));
 }
 
 export function cellText(snapshot: Pick<ApiSnapshot, 'statuses'>, item: ApiItem, key: ColumnKey): string {
@@ -70,6 +71,7 @@ export function cellText(snapshot: Pick<ApiSnapshot, 'statuses'>, item: ApiItem,
     case 'reporter': return displayReporter(item);
     case 'status': return statusLabel(snapshot, item);
     case 'deadline': return item.deadline ? mediumDate(item.deadline) : '';
+    case 'notes': return item.notes.trim();
   }
 }
 

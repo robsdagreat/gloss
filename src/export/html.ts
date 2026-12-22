@@ -46,7 +46,7 @@ h1{margin:0;font-size:44px;line-height:1.1;font-weight:300;letter-spacing:-0.02e
 ul{list-style:none;margin:0;padding:0 48px}
 li{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding:20px 0;border-bottom:1px dashed #D3D1C8}
 ul.last{padding-bottom:24px}ul.last li:last-child{border-bottom:0;padding-bottom:0}
-.text{font-size:16px;overflow-wrap:anywhere}.meta{font-size:13px;color:#5F5E58;margin-top:4px;overflow-wrap:anywhere}
+.text{font-size:16px;overflow-wrap:anywhere}.meta{font-size:13px;color:#5F5E58;margin-top:4px;overflow-wrap:anywhere}.note{font-size:14px;margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
 .badge::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
 .done{background:#E3EEE6;color:#1F5A3A}.active{background:#E1E9F5;color:#234E8C}.attention{background:#F6E4DA;color:#9A3F14}
@@ -73,7 +73,7 @@ export function toHtml(snapshot: ApiSnapshot): string {
         const items = g.items.map((item) => {
           // The class is a fixed kind name, never text from GitHub.
           const meta = reportMeta(snapshot, item);
-          return `<li><div><div class="text">${e(displaySummary(item))}</div>${meta ? `<div class="meta">${e(meta)}</div>` : ''}</div><span class="badge ${kindOf(snapshot, item)}">${e(statusLabel(snapshot, item))}</span></li>`;
+          return `<li><div><div class="text">${e(displaySummary(item))}</div>${meta ? `<div class="meta">${e(meta)}</div>` : ''}${item.notes.trim() ? `<div class="note">${e(item.notes.trim())}</div>` : ''}</div><span class="badge ${kindOf(snapshot, item)}">${e(statusLabel(snapshot, item))}</span></li>`;
         }).join('');
         return `<div class="glabel">${e(g.label)}</div><ul${gi === groups.length - 1 ? ' class="last"' : ''}>${items}</ul>`;
       }).join('');
