@@ -1,6 +1,7 @@
 // What stakeholders see, defined once. Studio's stakeholder preview, the Report
 // view and all three exports use these columns and groups, so the preview is
 // exactly what the export contains. Pure: no Node imports (the UI bundles it).
+import { describeRanges, inRanges, rangeSlug, type IssueRange } from './ranges.js';
 import { KIND_LABEL, KIND_ORDER, type StatusDef, type StatusKind } from './status.js';
 import type { ApiItem, ApiSnapshot, ColumnLabels } from './api-types.js';
 
@@ -143,5 +144,15 @@ export function reportTiles(snapshot: ApiSnapshot): ReportTile[] {
 /** e.g. "booking-app-progress-2026-12-21.xlsx": safe for any filesystem and header. */
 export function exportFilename(snapshot: ApiSnapshot, ext: 'xlsx' | 'csv' | 'html'): string {
   const base = reportTitle(snapshot).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'gloss';
-  return `${base}-progress-${snapshot.today}.${ext}`;
+  const scope = snapshot.scope ? `-${snapshot.scope.slug.replace(/[^a-z0-9_-]+/g, '-')}` : '';
+  return `${base}-progress${scope}-${snapshot.today}.${ext}`;
+}
+
+/** The snapshot an export of only these issues is built from. */
+export function scopeSnapshot(snapshot: ApiSnapshot, ranges: IssueRange[]): ApiSnapshot {
+  return {
+    ...snapshot,
+    items: snapshot.items.filter((i) => inRanges(i, ranges)),
+    scope: { label: describeRanges(ranges), slug: rangeSlug(ranges) },
+  };
 }

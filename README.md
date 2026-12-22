@@ -48,6 +48,10 @@ preview; sync with a live log. Without a GitHub login it opens on the last sync.
 
 Exports (from Studio's Share list or `gloss export`) contain exactly the stakeholder
 preview's columns: summary, reporter, status and deadline, with your column names.
+For a report on some issues only, give a range: `gloss export --issues 23-30` (or
+`23-30,35`; on a board with several repositories `backend#23-30`). In Studio, type it
+in the Issues box on Items: the table, the preview and the exports follow it, and
+the file name and report heading say which issues they cover.
 
 **Import messages as issues.** `gloss import notes.txt` (or a pipe, or your
 `$EDITOR` when no file is given) turns messages from reporters and testers into

@@ -12,6 +12,8 @@ import {
 } from './guard.js';
 import type { StaticFile } from './static.js';
 import { buildExport, type ExportKind } from '../export/index.js';
+import { parseIssueRanges } from '../ranges.js';
+import { scopeSnapshot } from '../report-model.js';
 import { applySetup, HttpError, parseItemsPatch, parseOverride, toSnapshot } from './api.js';
 import { randomBytes } from 'node:crypto';
 import type { ApiImportOptions } from '../api-types.js';
@@ -201,7 +203,14 @@ export async function startStudio(deps: StudioDeps): Promise<Studio> {
     const exp = /^\/api\/export\/(xlsx|csv|html)$/.exec(path);
     if (exp) {
       if (method !== 'GET') return json(res, 405, { error: 'Use GET' });
-      const out = buildExport(await snapshot(), exp[1] as ExportKind);
+      let snap = await snapshot();
+      const issues = url.searchParams.get('issues');
+      if (issues !== null) {
+        const parsed = parseIssueRanges(issues, snap.sheet.repos);
+        if (!parsed.ok) return json(res, 400, { error: parsed.error });
+        snap = scopeSnapshot(snap, parsed.ranges);
+      }
+      const out = buildExport(snap, exp[1] as ExportKind);
       return send(res, 200, out.body, out.type, {
         'content-disposition': `attachment; filename="${out.filename}"`,
         // If the report were ever rendered on Studio's origin, sandbox it away from the session.

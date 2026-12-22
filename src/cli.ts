@@ -53,6 +53,7 @@ program
   .option('--project <link|owner/number>', 'a Project board sheet')
   .option('--format <xlsx|csv|html>', 'file type', 'html')
   .option('--out <path>', 'output file (default: ~/Downloads/<name>-progress-<date>.<ext>)')
+  .option('--issues <ranges>', 'only these issues, e.g. 23-30, or 23-30,35; on a board with several repos backend#23-30')
   .action((opts) => exportCommand(opts));
 
 program

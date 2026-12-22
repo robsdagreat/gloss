@@ -5,6 +5,7 @@ import {
   type ApiItem, type ApiSnapshot,
 } from '../data';
 import type { HumanPatch } from '../../../src/api-types';
+import { describeRanges, inRanges, parseIssueRanges } from '../../../src/ranges';
 import { ArrowIcon, LockIcon, PencilIcon } from './Icons';
 import { StatusBadge } from './StatusBadge';
 
@@ -25,9 +26,16 @@ type Props = {
 export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBulk, onOverride }: Props) {
   const [filter, setFilter] = useState<string>('all'); // 'all' or a status id
   const [query, setQuery] = useState('');
+  const [rangeText, setRangeText] = useState('');
   const [preview, setPreview] = useState(false);
   const [sort, setSort] = useState<Sort>({ key: 'number', dir: -1 });
   const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  // "23-30, 35": the issues today's report is about. Exports from here follow it.
+  const range = useMemo(() => (rangeText.trim() ? parseIssueRanges(rangeText, data.sheet.repos) : null), [rangeText, data.sheet.repos]);
+  const ranges = range?.ok ? range.ranges : null;
+  const scoped = useMemo(() => (ranges ? { ...data, items: data.items.filter((i) => inRanges(i, ranges)) } : data), [data, ranges]);
+  const exportQuery = ranges ? `?issues=${encodeURIComponent(rangeText.trim())}` : '';
 
   const kinds = useMemo(() => countByKind(data), [data]);
   const byStatus = useMemo(() => countByStatus(data), [data]);
@@ -36,7 +44,7 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBul
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const filtered = data.items.filter((item) => {
+    const filtered = scoped.items.filter((item) => {
       if (filter !== 'all' && effectiveStatus(item) !== filter) return false;
       if (!q) return true;
       return [itemRef(data, item), item.title, item.summary, displayReporter(item)].some((f) => f.toLowerCase().includes(q));
@@ -51,7 +59,7 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBul
       const va = value(a), vb = value(b);
       return (va < vb ? -1 : va > vb ? 1 : a.repo.localeCompare(b.repo) || b.number - a.number) * sort.dir;
     });
-  }, [data, filter, query, sort]);
+  }, [data, scoped, filter, query, sort]);
 
   // Statuses worth a tile and a chip: every board column, plus Delayed and Won't do when they apply.
   const shown = data.statuses.filter((s) =>
@@ -131,6 +139,17 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBul
             id="search" class="search" type="search" placeholder="Search items"
             value={query} onInput={(e) => setQuery(e.currentTarget.value)}
           />
+          <div class="range-field">
+            <label class="sr-only" for="issue-range">Only these issue numbers</label>
+            <input
+              id="issue-range" type="text" inputMode="numeric" autoComplete="off" spellcheck={false}
+              placeholder={data.sheet.repos.length > 1 ? 'Issues, e.g. api#23-30' : 'Issues, e.g. 23-30'}
+              value={rangeText} onInput={(e) => setRangeText(e.currentTarget.value)}
+              aria-invalid={range !== null && !range.ok} aria-describedby={range && !range.ok ? 'issue-range-error' : undefined}
+              title="Only these issues: 23-30, or 23-30, 35. Exports from Studio follow it."
+            />
+            {range && !range.ok && <span class="range-error" id="issue-range-error" role="alert">{range.error}</span>}
+          </div>
           {chips.map((c) => (
             <button key={c.id} type="button" class="chip" aria-pressed={filter === c.id} onClick={() => setFilter(c.id)}>
               {c.label}
@@ -152,7 +171,7 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBul
           onApply={async (patch, useForNew) => { if (await onBulk(selectedRows, patch, useForNew)) setSelected(new Set()); }} />
       )}
 
-      {preview ? <PreviewTable data={data} rows={exportItems(data)} /> : (
+      {preview ? <PreviewTable data={data} rows={exportItems(scoped)} /> : (
         <ItemsTable
           data={data} rows={rows} sort={sort} selected={selected} onToggle={toggle} onToggleAll={toggleAll}
           onSort={(key) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === 'number' ? -1 : 1 }))}
@@ -161,7 +180,9 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBul
       )}
 
       <div class="table-foot">
-        <span>{preview ? `${total} ${total === 1 ? 'row' : 'rows'} will be exported` : `Showing ${rows.length} of ${total}${selectedRows.length ? ` · ${selectedRows.length} selected` : ''}`}</span>
+        <span>{preview
+          ? `${scoped.items.length} ${scoped.items.length === 1 ? 'row' : 'rows'} will be exported${ranges ? ` · ${describeRanges(ranges)}` : ''}`
+          : `Showing ${rows.length} of ${total}${ranges ? ` · ${describeRanges(ranges)}` : ''}${selectedRows.length ? ` · ${selectedRows.length} selected` : ''}`}</span>
         <span>{preview ? 'Preview: exactly what the export will contain' : 'Tick rows to set a reporter or deadline for many at once'}</span>
       </div>
 
@@ -169,11 +190,12 @@ export function Studio({ data, syncing, syncLog, onSync, onExport, onEdit, onBul
         <div class="share-intro">
           <div class="eyebrow">Share</div>
           <h2 class="share-title" id="share-title">Send what people<br />can actually read.</h2>
+          {ranges && <p class="lede">These exports cover <strong>{describeRanges(ranges)}</strong>: {scoped.items.length} {scoped.items.length === 1 ? 'row' : 'rows'}. Clear the Issues box to export everything.</p>}
         </div>
         <ul class="share-list">
-          <ExportRow kind="xlsx" name="Spreadsheet (.xlsx)" desc="Open in Excel or Google Sheets, edit, then share." onExport={onExport} />
-          <ExportRow kind="csv" name="CSV" desc="Plain rows for any tool. Formula characters are escaped." onExport={onExport} />
-          <ExportRow kind="html" name="HTML report" desc="One file that opens in any browser. No login, no install." onExport={onExport} />
+          <ExportRow kind="xlsx" query={exportQuery} name="Spreadsheet (.xlsx)" desc="Open in Excel or Google Sheets, edit, then share." onExport={onExport} />
+          <ExportRow kind="csv" query={exportQuery} name="CSV" desc="Plain rows for any tool. Formula characters are escaped." onExport={onExport} />
+          <ExportRow kind="html" query={exportQuery} name="HTML report" desc="One file that opens in any browser. No login, no install." onExport={onExport} />
         </ul>
       </section>
 
@@ -210,13 +232,13 @@ function BulkBar({ count, columns, onApply, onClear }: {
   );
 }
 
-type ExportRowProps = { kind: 'xlsx' | 'csv' | 'html'; name: string; desc: string; onExport: (kind: string) => void };
+type ExportRowProps = { kind: 'xlsx' | 'csv' | 'html'; query: string; name: string; desc: string; onExport: (kind: string) => void };
 
 /** A same-origin download link: the server answers with Content-Disposition: attachment. */
-function ExportRow({ kind, name, desc, onExport }: ExportRowProps) {
+function ExportRow({ kind, query, name, desc, onExport }: ExportRowProps) {
   return (
     <li>
-      <a class="export-row" href={`/api/export/${kind}`} download onClick={(e) => { if (import.meta.env.DEV) e.preventDefault(); onExport(kind); }}>
+      <a class="export-row" href={`/api/export/${kind}${query}`} download onClick={(e) => { if (import.meta.env.DEV) e.preventDefault(); onExport(kind); }}>
         <span>
           <span class="export-name">{name}</span>
           <span class="export-desc" style={{ display: 'block' }}>{desc}</span>

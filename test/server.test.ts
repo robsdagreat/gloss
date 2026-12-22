@@ -305,6 +305,17 @@ describe('API', () => {
     const nav = { 'sec-fetch-site': 'same-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
     expect((await call(studio.port, { path: '/api/export/csv', headers: { ...ok(), ...nav } })).status).toBe(403);
   });
+  it('exports only a range of issues when asked', async () => {
+    const res = await call(studio.port, { path: '/api/export/csv?issues=147', headers: ok() });
+    expect(res.status).toBe(200);
+    expect(String(res.headers['content-disposition'])).toMatch(/filename="booking-progress-issues-147-\d{4}-\d\d-\d\d\.csv"/);
+    expect(res.body.trim().split('\r\n')).toHaveLength(2); // header and issue 147
+    const html = await call(studio.port, { path: '/api/export/html?issues=140-150', headers: ok() });
+    expect(html.body).toContain('Progress report · Issues 140–150');
+    const bad = await call(studio.port, { path: '/api/export/csv?issues=30-1', headers: ok() });
+    expect(bad.status).toBe(400);
+    expect(JSON.parse(bad.body).error).toMatch(/backwards/);
+  });
   it('serves only allowlisted files', async () => {
     for (const path of ['/../package.json', '/%2e%2e/package.json', '/assets/../../package.json', '/etc/passwd']) {
       expect((await call(studio.port, { path, headers: ok() })).status, path).toBe(404);

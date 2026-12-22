@@ -47,6 +47,8 @@ export type ApiSnapshot = {
   lastSync: string | null; // ISO timestamp
   today: string; // YYYY-MM-DD on the machine running Gloss
   items: ApiItem[]; // rows still on the sheet
+  /** Set when an export covers only some issues, e.g. "Issues 23–30". */
+  scope?: { label: string; slug: string };
 };
 
 export type HumanPatch = { summary?: string; reporter?: string; notes?: string; deadline?: string };

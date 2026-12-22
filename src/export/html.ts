@@ -91,7 +91,7 @@ export function toHtml(snapshot: ApiSnapshot): string {
 <body>
 <main class="page"><div class="frame">
 <header class="head">
-<div class="eyebrow">Progress report · as of ${e(longDate(snapshot.today))}</div>
+<div class="eyebrow">Progress report${snapshot.scope ? ` · ${e(snapshot.scope.label)}` : ''} · as of ${e(longDate(snapshot.today))}</div>
 <h1>${e(reportTitle(snapshot))}:<br>${t.done} of ${snapshot.items.length} requests done.</h1>
 <p class="lede">Every request below came from your feedback. Status updates automatically as fixes are completed.</p>
 </header>
